@@ -399,8 +399,11 @@ INTRO_STEPS = [
 
 # the modes row (right-click > Modes): one round button each
 MODE_BUTTONS = [("\U0001F3AE\nGames", "gaming"), ("\U0001F409\nD&&D", "dnd"), ("\U0001F37F\nMovie", "movie"),
-                ("\U0001F3A5\nStream", "stream"), ("\U0001F4E3\nCheer", "cheer"),
+                ("\U0001F3A5\nStream", "stream"), ("\U0001F4E3\nCheer", "cheer"), ("\U0001F4A4\nNap", "nap"),
                 ("\U0001F319\nNone", "off"), ("\u2715", "close")]
+NAP_START = ["*yawn*... I'll nap over here, out of your way~ \U0001F4A4", "Nap time! Wake me when you need me~",
+             "Just resting my eyes... \U0001F634"]
+NAP_END = ["*stretch* What a nice nap! \u2728", "I'm up! Did I miss anything?", "Mmm... that was cozy~"]
 # rock, paper, scissors
 RPS_BUTTONS = [("\u270A\nRock", "rock"), ("\u270B\nPaper", "paper"), ("\u270C\ufe0f\nScissors", "scissors"),
                ("\u2715", "close")]
@@ -3052,8 +3055,52 @@ class CustomizeDialog(QDialog):
         self.med_stats = QLabel("")
         self.med_stats.setWordWrap(True)
         col.addWidget(self.med_stats)
+
+        # focus timer, with a Calm sound
+        col.addWidget(self.heading("Focus timer \U0001F3A7"))
+        lab = QLabel("Digi keeps quiet while you work, with a soft sound if you like. "
+                     "The volume is the same as for meditation.")
+        lab.setWordWrap(True)
+        col.addWidget(lab)
+        row = self.hrow()
+        self.focus_sound_buttons = {}
+        for key, label in MED_SOUNDS:
+            b = self.option(label)
+            b.clicked.connect(lambda *a, k=key: self.pick_focus_sound(k))
+            self.focus_sound_buttons[key] = b
+            row.addWidget(b)
+        col.addLayout(row)
+        row = self.hrow()
+        b = self.option(f"\U0001F345 Pomodoro ({POMODORO_FOCUS}+{POMODORO_BREAK})")
+        b.setCheckable(False)
+        b.clicked.connect(lambda *a: self.focus_go(None))
+        row.addWidget(b)
+        for m in (15, 30, 45, 60):
+            b = self.option(minutes_label(m))
+            b.setCheckable(False)
+            b.clicked.connect(lambda *a, m=m: self.focus_go(m))
+            row.addWidget(b)
+        col.addLayout(row)
+        self.focus_stop_btn = self.option("\u25A0 Stop focus timer")
+        self.focus_stop_btn.setCheckable(False)
+        self.focus_stop_btn.clicked.connect(lambda *a: (self.pet.stop_focus(), self.refresh()))
+        col.addWidget(self.focus_stop_btn)
         col.addStretch(1)
         return w
+
+    def pick_focus_sound(self, key):
+        self.pet.set_focus_sound(key)
+        self.refresh()
+
+    def focus_go(self, minutes):
+        if self.pet.med_end:
+            self.pet.say("Let's finish meditating first~", 2500)
+            return
+        if minutes is None:
+            self.pet.start_pomodoro()
+        else:
+            self.pet.start_focus(minutes)
+        self.refresh()
 
     def pick_med_sound(self, key):
         self.pet.med_sound = key
@@ -3301,6 +3348,10 @@ class CustomizeDialog(QDialog):
             b.setChecked(k == pet.bubble_mode)
         for k, b in getattr(self, "sound_buttons", {}).items():
             b.setChecked(k == pet.med_sound)
+        for k, b in getattr(self, "focus_sound_buttons", {}).items():
+            b.setChecked(k == pet.focus_sound)
+        if hasattr(self, "focus_stop_btn"):
+            self.focus_stop_btn.setVisible(bool(pet.focus_end or pet.break_end))
         for k, b in getattr(self, "chime_buttons", {}).items():
             b.setChecked(k == pet.med_chime)
         for k, b in getattr(self, "guide_buttons", {}).items():
@@ -4482,6 +4533,8 @@ class Pet(QWidget):
         self.med_pending = []             # reminders that waited until she was done
         self.med_phase = -1
         self.med_sound = "none"           # background sound while meditating
+        self.focus_sound = "none"         # background sound during the focus timer
+        self.focus_start = 0.0
         self.med_chime = "bell"           # the chime that starts a meditation
         self.med_volume = 0.5
         self.sound_player = None
@@ -4594,6 +4647,7 @@ class Pet(QWidget):
         self.movie = False              # movie mode: popcorn in the corner
         self.gaming = False             # video game mode: she plays games in the corner too
         self.dnd_mode = False           # D&D mode: she plays solo D&D in the corner with her dragon book
+        self.nap_mode = False           # Nap mode: she sleeps in the corner, out of your way
         self.dnd_mode_next = 0
         self.gaming_cheer = 0
         self.obs_open = False
@@ -5406,8 +5460,10 @@ class Pet(QWidget):
         menu.addAction("Say hi", self.poke)
         menu.addAction("Come here!", self.come_here)
         names = {"gaming": "Video games", "dnd": "Solo D&D", "movie": "Movie", "stream": "Stream",
-                 "cheer": "Cheer me on"}
+                 "cheer": "Cheer me on", "nap": "Napping"}
         now_mode = self.current_mode()
+        if self.nap_mode:
+            menu.addAction("\u2600\ufe0f Wake Digi up", lambda *a: self.pick_mode("off"))
         menu.addAction("\U0001F3AE Modes..." + ("  (now: %s)" % names[now_mode] if now_mode in names else ""),
                        self.show_modes)
         menu.addSeparator()
@@ -5433,6 +5489,11 @@ class Pet(QWidget):
             fm.addSeparator()
             for m in TIMER_CHOICES:
                 fm.addAction(minutes_label(m), lambda *a, m=m: self.start_focus(m))
+            fm.addSeparator()
+            fsm = fm.addMenu("\U0001F3A7 Sound while I focus")
+            for key, label in MED_SOUNDS:
+                self.add_toggle(fsm, label, self.focus_sound == key,
+                                lambda v, k=key: self.set_focus_sound(k))
             rm = tmr.addMenu("Remind me in...")
             for m in TIMER_CHOICES:
                 rm.addAction(minutes_label(m), lambda *a, m=m: self.ask_reminder(m))
@@ -5852,10 +5913,12 @@ class Pet(QWidget):
     def update_stream(self):
         was = self.streaming
         self.obs_open = self.check_obs()
-        self.streaming = (self.stream_manual or self.movie or self.gaming or self.dnd_mode
+        self.streaming = (self.stream_manual or self.movie or self.gaming or self.dnd_mode or self.nap_mode
                           or (self.stream_enabled and self.obs_open))
         if self.streaming and not was:
-            if self.movie:
+            if self.nap_mode:
+                self.say(random.choice(NAP_START), 3000)
+            elif self.movie:
                 self.say("Movie time! \U0001F37F I'll be quiet~", 3000)
             elif self.gaming:
                 self.say(random.choice(GAMING_START), 3000)
@@ -5914,6 +5977,21 @@ class Pet(QWidget):
             self.say(random.choice(DND_MODE_START), 3000)
         self.update_stream()
 
+    def set_nap(self, value):
+        was = self.nap_mode
+        self.nap_mode = value
+        if was and not value:
+            self.sleep_hours = in_sleep_hours() or time.time() < self.nap_until
+            self.streaming = False
+            self.update_stream()
+            if not self.streaming:
+                QTimer.singleShot(700, lambda: self.say(random.choice(NAP_END), 2800))
+                self.jump = 15
+            return
+        if self.streaming and not was:          # switched over from another mode
+            self.say(random.choice(NAP_START), 3000)
+        self.update_stream()
+
     def check_dnd_mode(self):
         """D&D mode: every minute or so she narrates a bit of her adventure and rolls a d20."""
         if not (self.dnd_mode and self.corner_settled()) or time.time() < self.dnd_mode_next:
@@ -5930,6 +6008,8 @@ class Pet(QWidget):
             return "gaming"
         if self.dnd_mode:
             return "dnd"
+        if self.nap_mode:
+            return "nap"
         if self.movie:
             return "movie"
         if self.stream_manual:
@@ -6216,6 +6296,12 @@ class Pet(QWidget):
             self.gaming = False
         if self.dnd_mode and key != "dnd":
             self.dnd_mode = False
+        if self.nap_mode and key != "nap":
+            if key == "off":
+                self.set_nap(False)              # waking up: a stretch and a "nice nap!"
+                return
+            self.nap_mode = False
+            self.sleep_hours = in_sleep_hours() or time.time() < self.nap_until
         if self.movie and key != "movie":
             self.movie = False
         if self.stream_manual and key != "stream":
@@ -6226,6 +6312,8 @@ class Pet(QWidget):
             self.set_gaming(True)
         elif key == "dnd":
             self.set_dnd_mode(True)
+        elif key == "nap":
+            self.set_nap(True)
         elif key == "movie":
             self.set_movie(True)
         elif key == "stream":
@@ -6240,8 +6328,8 @@ class Pet(QWidget):
                 self.say("Back to hanging out~", 2200)
 
     def corner_settled(self):
-        """She's made it to her corner spot (movie, video game or D&D mode)."""
-        if not (self.movie or self.gaming or self.dnd_mode) or self.dragging:
+        """She's made it to her corner spot (movie, video game, D&D or nap mode)."""
+        if not (self.movie or self.gaming or self.dnd_mode or self.nap_mode) or self.dragging:
             return False
         tx = self.area.right() - 200
         ty = self.area.bottom() - 230
@@ -7350,6 +7438,9 @@ class Pet(QWidget):
             self.sleep_hours = True
 
     def wake_up(self):
+        if self.nap_mode:
+            self.pick_mode("off")
+            return
         self.nap_until = 0
         self.test_bed = None
         self.sleep_hours = in_sleep_hours()
@@ -7794,7 +7885,7 @@ class Pet(QWidget):
                            "birthdays": self.birthdays, "my_birthday": self.my_birthday,
                            "med_days": self.med_days[-400:], "med_total": self.med_total,
                            "med_guide": self.med_guide, "med_time": self.med_time,
-                           "med_asked_day": self.med_asked_day, "med_sound": self.med_sound,
+                           "med_asked_day": self.med_asked_day, "med_sound": self.med_sound, "focus_sound": self.focus_sound,
                            "med_volume": self.med_volume, "med_chime": self.med_chime,
                            "intro_done": self.intro_done, "rps": self.rps,
                            "trivia_best": self.trivia_best, "trivia_mine": self.trivia_mine,
@@ -7878,6 +7969,8 @@ class Pet(QWidget):
             self.med_time = d.get("med_time")
         if d.get("med_sound") in [k for k, _ in MED_SOUNDS]:
             self.med_sound = d["med_sound"]
+        if d.get("focus_sound") in [k for k, _ in MED_SOUNDS]:
+            self.focus_sound = d["focus_sound"]
         if d.get("med_chime") in [k for k, _ in MED_CHIMES]:
             self.med_chime = d["med_chime"]
         if isinstance(d.get("med_volume"), (int, float)):
@@ -8008,6 +8101,7 @@ class Pet(QWidget):
         self.pomo = False
         self.break_end = None
         self.focus_end = time.time() + minutes * 60
+        self.focus_start = time.time()
         self.say(f"Focus time! {minutes_label(minutes)}. You've got this!", 3500)
         self.happy = 20
 
@@ -8015,8 +8109,15 @@ class Pet(QWidget):
         self.pomo = True
         self.break_end = None
         self.focus_end = time.time() + POMODORO_FOCUS * 60
+        self.focus_start = time.time()
         self.say(f"Pomodoro! {POMODORO_FOCUS} minutes of focus~", 3500)
         self.happy = 20
+
+    def set_focus_sound(self, key):
+        self.focus_sound = key
+        self.save_custom()
+        if key != "none" and not self.focus_end:
+            self.listen_sample(key)              # a quick taste of it
 
     def stop_focus(self):
         self.focus_end = None
@@ -8313,6 +8414,9 @@ class Pet(QWidget):
             fade_in = min(1.0, (now - self.preview_start) / 0.4)
             fade_out = min(1.0, (self.preview_until - now) / 1.0)
             level = self.med_volume * min(fade_in, fade_out)
+        elif self.focus_end and self.focus_sound != "none":
+            key = self.focus_sound                                    # the focus timer's sound
+            level = self.med_volume * min(1.0, (now - (self.focus_start or now)) / 3.0)
         sp = self.sound_player
         if key is None:
             if sp is not None:
@@ -8439,6 +8543,7 @@ class Pet(QWidget):
             self.break_end = None
             if self.pomo:
                 self.focus_end = now + POMODORO_FOCUS * 60
+                self.focus_start = now
                 self.remind("Break's over! Back to focus~")
 
     # ----- quick reminders -----
@@ -9513,7 +9618,8 @@ class Pet(QWidget):
 
         # once-per-second checks
         if self.t % 25 == 0:
-            self.sleep_hours = in_sleep_hours() or time.time() < self.nap_until
+            self.sleep_hours = (in_sleep_hours() or time.time() < self.nap_until
+                                or (self.nap_mode and self.corner_settled()))   # nap mode: asleep in her corner
             self.check_welcome()
             self.check_greeting()
             self.check_reminders()
