@@ -138,6 +138,196 @@ def mac_keep_floating(widget):
         print("keep floating:", ex, file=sys.stderr, flush=True)
 
 
+# ---- seasonal weather: leaves in fall, snow in winter, blossoms in spring, fireflies on summer nights ----
+SEASON_KINDS = [("auto", "Auto (by season)"), ("leaves", "Leaves \U0001F342"), ("snow", "Snow ❄️"),
+                ("blossoms", "Blossoms \U0001F338"), ("fireflies", "Fireflies ✨")]
+SEASON_WHERE = [("off", "Off"), ("digi", "Around Digi"), ("screen", "Whole screen")]
+SEASON_AMOUNT = {"digi": {"few": 6, "more": 12}, "screen": {"few": 16, "more": 34}}
+LEAF_COLORS = ["#e07a2f", "#c8432b", "#e8b33a", "#a8572b", "#d9622b", "#b8452e"]
+PETAL_COLORS = ["#ffc7da", "#ffd9e6", "#f8b0c8", "#ffe3ec"]
+
+
+def season_by_date(now, lat=None):
+    """Which season it is (northern half of the world unless the weather place is south)."""
+    m = now.month
+    if lat is not None and lat < 0:
+        m = (m + 5) % 12 + 1                       # six months the other way round
+    return ("snow" if m in (12, 1, 2) else "blossoms" if m in (3, 4, 5)
+            else "fireflies" if m in (6, 7, 8) else "leaves")
+
+
+def season_new_part(kind, w, h, anywhere=False):
+    """One leaf / snowflake / petal / firefly, starting above the top (or anywhere, at the start)."""
+    r = random.random
+    p = {"x": r() * w, "y": r() * h if anywhere else -20 - r() * 40, "ph": r() * 6.28,
+         "rot": r() * 360, "spin": (r() - 0.5) * 6}
+    if kind == "leaves":
+        p.update(vy=0.7 + r() * 0.8, sway=0.8 + r() * 1.0, size=6 + r() * 4, color=random.choice(LEAF_COLORS))
+    elif kind == "snow":
+        p.update(vy=0.35 + r() * 0.55, sway=0.25 + r() * 0.4, size=1.6 + r() * 2.2, spin=0)
+    elif kind == "blossoms":
+        p.update(vy=0.5 + r() * 0.6, sway=0.6 + r() * 0.9, size=4 + r() * 3, color=random.choice(PETAL_COLORS))
+    else:                                           # fireflies drift around instead of falling
+        p.update(y=r() * h, vx=(r() - 0.5) * 0.6, vy=(r() - 0.5) * 0.6, size=2 + r() * 1.5)
+    return p
+
+
+def season_step(parts, kind, w, h, count, t):
+    """Move everything along one tick, keep `count` of them, and send fallen ones back up top."""
+    fresh = not parts                               # just starting: spread them all over
+    while len(parts) < count:
+        parts.append(season_new_part(kind, w, h, anywhere=fresh))
+    del parts[count:]
+    for p in parts:
+        if kind == "fireflies":
+            p["vx"] = max(-0.6, min(0.6, p["vx"] + (random.random() - 0.5) * 0.08))
+            p["vy"] = max(-0.6, min(0.6, p["vy"] + (random.random() - 0.5) * 0.08))
+            p["x"] += p["vx"]
+            p["y"] += p["vy"]
+            if not 0 < p["x"] < w:
+                p["vx"] = -p["vx"]
+                p["x"] = min(max(p["x"], 1), w - 1)
+            if not 0 < p["y"] < h:
+                p["vy"] = -p["vy"]
+                p["y"] = min(max(p["y"], 1), h - 1)
+            continue
+        p["y"] += p["vy"]
+        p["x"] += math.sin(t / 22.0 + p["ph"]) * p["sway"]
+        p["rot"] += p["spin"]
+        if p["y"] > h + 20:
+            p.update(season_new_part(kind, w, h))
+        if p["x"] < -20:
+            p["x"] += w + 40
+        elif p["x"] > w + 20:
+            p["x"] -= w + 40
+
+
+def season_draw(painter, parts, kind, t, fade=1.0):
+    painter.save()
+    for p in parts:
+        painter.save()
+        painter.translate(p["x"], p["y"])
+        s = p["size"]
+        if kind == "snow":
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QBrush(QColor(255, 255, 255, int(215 * fade))))
+            painter.drawEllipse(QPointF(0, 0), s, s)
+        elif kind == "fireflies":
+            glow = 0.55 + 0.45 * math.sin(t / 9.0 + p["ph"])
+            g = QRadialGradient(QPointF(0, 0), s * 4)
+            g.setColorAt(0, QColor(255, 246, 150, int(230 * glow * fade)))
+            g.setColorAt(0.35, QColor(214, 240, 110, int(120 * glow * fade)))
+            g.setColorAt(1, QColor(214, 240, 110, 0))
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QBrush(g))
+            painter.drawEllipse(QPointF(0, 0), s * 4, s * 4)
+        else:
+            painter.rotate(p["rot"])
+            path = QPainterPath()
+            if kind == "leaves":
+                path.moveTo(0, -s)
+                path.quadTo(s * 0.75, 0, 0, s)
+                path.quadTo(-s * 0.75, 0, 0, -s)
+                col = QColor(p["color"])
+                col.setAlpha(int(225 * fade))
+                painter.setPen(QPen(col.darker(140), 0.8))
+                painter.setBrush(QBrush(col))
+                painter.drawPath(path)
+                painter.drawLine(QPointF(0, -s * 0.8), QPointF(0, s * 1.25))      # vein + stem
+            else:                                   # a cherry blossom petal, notched at the tip
+                path.moveTo(0, s)
+                path.cubicTo(s * 0.9, s * 0.3, s * 0.65, -s * 0.85, s * 0.18, -s * 0.6)
+                path.lineTo(0, -s * 0.35)
+                path.lineTo(-s * 0.18, -s * 0.6)
+                path.cubicTo(-s * 0.65, -s * 0.85, -s * 0.9, s * 0.3, 0, s)
+                col = QColor(p["color"])
+                col.setAlpha(int(230 * fade))
+                painter.setPen(QPen(QColor(232, 140, 172, int(150 * fade)), 0.7))
+                painter.setBrush(QBrush(col))
+                painter.drawPath(path)
+        painter.restore()
+    painter.restore()
+
+
+def mac_overlay_setup(widget):
+    """Mac: the weather layer floats above your windows (below Digi), on every desktop, and every
+    click goes straight through it."""
+    if not (IS_MAC and HAS_APPKIT):
+        return
+    try:
+        import objc
+        import AppKit
+        win = objc.objc_object(c_void_p=int(widget.winId())).window()
+        if win is None:
+            return
+        win.setIgnoresMouseEvents_(True)
+        win.setHidesOnDeactivate_(False)
+        win.setLevel_(AppKit.NSFloatingWindowLevel)
+        win.setCollectionBehavior_(win.collectionBehavior()
+                                   | AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces
+                                   | AppKit.NSWindowCollectionBehaviorStationary
+                                   | AppKit.NSWindowCollectionBehaviorIgnoresCycle)
+    except Exception as ex:
+        print("weather layer:", ex, file=sys.stderr, flush=True)
+
+
+class SeasonOverlay(QWidget):
+    """A see-through layer over the whole screen where the seasonal weather falls.
+    It can't be clicked, focused or typed into: everything goes straight through to your windows."""
+
+    def __init__(self):
+        super().__init__(None)
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | TOOL_FLAG
+                            | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.parts = []
+        self.kind = None
+        self.t = 0
+        self.mac_done = False
+
+    def place(self, geom):
+        if self.geometry() != geom:
+            self.setGeometry(geom)
+            self.parts = []                          # new screen size: start fresh
+
+    def step(self, kind, count):
+        if kind != self.kind:
+            self.kind = kind
+            self.parts = []
+        self.t += 1
+        old = self.dirty()
+        season_step(self.parts, kind, self.width(), self.height(), count, self.t)
+        self.update(old.united(self.dirty()))        # only repaint around the moving bits
+
+    def dirty(self):
+        reg = QRegion()
+        pad = 4 if self.kind != "fireflies" else 1
+        for p in self.parts:
+            r = int(p["size"] * (5 if self.kind == "fireflies" else 1.6)) + pad
+            reg = reg.united(QRegion(int(p["x"]) - r, int(p["y"]) - r, 2 * r, 2 * r))
+        return reg
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if not self.mac_done:
+            self.mac_done = True
+            QTimer.singleShot(50, lambda: mac_overlay_setup(self))
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        try:
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setCompositionMode(QPainter.CompositionMode_Source)
+            p.fillRect(event.rect(), Qt.transparent)
+            p.setCompositionMode(QPainter.CompositionMode_SourceOver)
+            if self.kind:
+                season_draw(p, self.parts, self.kind, self.t)
+        finally:
+            p.end()
+
+
 # can she see where other windows are (to sit on them / peek around them)?
 HAS_WINLIST = HAS_QUARTZ or (HELPER and W is not None)
 
@@ -1931,6 +2121,25 @@ class CustomizeDialog(QDialog):
         srow.addStretch(1)
         col.addLayout(srow)
 
+        # seasonal weather
+        col.addWidget(self.heading("Seasonal weather \U0001F342"))
+        self.season_buttons = {}
+        for key, choices in (("where", SEASON_WHERE), ("kind", SEASON_KINDS),
+                             ("amount", [("few", "A few"), ("more", "Lots")])):
+            row = self.hrow()
+            for k, label in choices:
+                b = self.option(label)
+                b.clicked.connect(lambda *a, kk=key, v=k: self.pick_season(kk, v))
+                self.season_buttons[(key, k)] = b
+                row.addWidget(b)
+            row.addStretch(1)
+            col.addLayout(row)
+        lab = QLabel("Auto: leaves in fall, snow in winter (and on real snowy days), blossoms in spring, "
+                     "fireflies on summer evenings. It takes a break in Movie, Games and Stream modes.")
+        lab.setWordWrap(True)
+        lab.setStyleSheet("color: #6b5f93; font-size: 11px;")
+        col.addWidget(lab)
+
         col.addStretch(1)
         if self.in_room:
             self.setStyleSheet(self.styleSheet() + """
@@ -3086,6 +3295,8 @@ class CustomizeDialog(QDialog):
         self.refresh_dnd()
         for k, b in self.style_hair_buttons.items():
             b.setChecked(k == pet.hairstyle)
+        for (key, k), b in self.season_buttons.items():
+            b.setChecked(pet.season[key] == k)
         for k, b in self.bubble_buttons.items():
             b.setChecked(k == pet.bubble_mode)
         for k, b in getattr(self, "sound_buttons", {}).items():
@@ -3127,6 +3338,10 @@ class CustomizeDialog(QDialog):
 
     def pick_hairstyle(self, k):
         self.pet.set_hairstyle(k)
+        self.refresh()
+
+    def pick_season(self, key, value):
+        self.pet.set_season(key, value)
         self.refresh()
 
     def pick_bubble(self, k):
@@ -4284,6 +4499,10 @@ class Pet(QWidget):
         self.rps = {"you": 0, "digi": 0, "tie": 0}   # rock-paper-scissors, all time
         self.rps_game = [0, 0]                       # this game: you, Digi
         self.rps_busy = False                        # mid "rock... paper... scissors..."
+        self.season = {"where": "digi", "kind": "auto", "amount": "few"}   # seasonal weather
+        self.season_parts = []                       # around Digi
+        self.season_now = None                       # what's falling right now (checked every 2 s)
+        self.season_overlay = None                   # the whole-screen layer
         self.game = None                             # "trivia" / "rps" while you play: her only focus
         self.game_talking = False
         self.held_msgs = []                          # things she wanted to say mid-game (said after)
@@ -5261,6 +5480,14 @@ class Pet(QWidget):
                         lambda v: self.set_outfit_style("3d"))
         self.add_toggle(om, "Style: drawn (flat)", self.outfit_style == "drawn",
                         lambda v: self.set_outfit_style("drawn"))
+        wm = om.addMenu("\U0001F342 Seasonal weather")
+        for key, label in SEASON_WHERE:
+            self.add_toggle(wm, label, self.season["where"] == key,
+                            lambda v, k=key: self.set_season("where", k))
+        wm.addSeparator()
+        for key, label in SEASON_KINDS:
+            self.add_toggle(wm, label, self.season["kind"] == key,
+                            lambda v, k=key: self.set_season("kind", k))
         menu.addSeparator()
 
         sm = menu.addMenu("\u2699\uFE0F Settings")
@@ -5759,6 +5986,59 @@ class Pet(QWidget):
         self.game_say(f"{vs}  {line}\nYou {g[0]} \u00b7 Digi {g[1]}  (\u2715 to stop)", 45000)
         self.save_custom()
         self.show_choices(RPS_BUTTONS, self.rps_pick, big=True)    # ready for the next round
+
+    # ----- seasonal weather -----
+    def season_kind(self):
+        """What should be falling right now (None: nothing)."""
+        if self.season["where"] == "off":
+            return None
+        if self.movie or self.gaming or self.stream_manual or (self.stream_enabled and self.obs_open):
+            return None                          # Movie, Games and Stream: keep the screen clear
+        kind = self.season["kind"]
+        if kind != "auto":
+            return kind
+        if self.snow:
+            return "snow"                        # it's really snowing where you are!
+        now = datetime.now()
+        lat = self.place["lat"] if isinstance(self.place, dict) else None
+        kind = season_by_date(now, lat)
+        if kind == "fireflies" and 6 <= now.hour + now.minute / 60 < 18.5:
+            return None                          # fireflies only come out in the evening
+        return kind
+
+    def season_tick(self):
+        if self.t % 50 == 3 or self.season_now == "?":
+            self.season_now = self.season_kind()
+        kind = self.season_now
+        where = self.season["where"]
+        hidden = not self.isVisible()
+        # whole screen
+        if kind and where == "screen" and not hidden:
+            if self.season_overlay is None:
+                self.season_overlay = SeasonOverlay()
+            scr = QGuiApplication.screenAt(self.geometry().center()) or QGuiApplication.primaryScreen()
+            if scr is not None:
+                self.season_overlay.place(scr.geometry())
+            self.season_overlay.step(kind, SEASON_AMOUNT["screen"][self.season["amount"]])
+            if not self.season_overlay.isVisible():
+                self.season_overlay.show()
+                self.raise_()                    # Digi stays in front of her weather
+        elif self.season_overlay is not None and self.season_overlay.isVisible():
+            self.season_overlay.hide()
+            self.season_overlay.parts = []
+        # around Digi
+        if kind and where == "digi":
+            if getattr(self, "season_kind_digi", None) != kind:
+                self.season_kind_digi = kind
+                self.season_parts = []
+            season_step(self.season_parts, kind, 220, 240, SEASON_AMOUNT["digi"][self.season["amount"]], self.t)
+        elif self.season_parts:
+            self.season_parts = []
+
+    def set_season(self, key, value):
+        self.season[key] = value
+        self.season_now = "?"                    # look again right away
+        self.save_custom()
 
     # ----- guess which hand -----
     def play_hand(self):
@@ -7518,7 +7798,7 @@ class Pet(QWidget):
                            "med_volume": self.med_volume, "med_chime": self.med_chime,
                            "intro_done": self.intro_done, "rps": self.rps,
                            "trivia_best": self.trivia_best, "trivia_mine": self.trivia_mine,
-                           "hand_best": self.hand_best}, f)
+                           "hand_best": self.hand_best, "season": self.season}, f)
         except Exception:
             pass
 
@@ -7542,6 +7822,14 @@ class Pet(QWidget):
             # game nights from before the D&D tab: one game, 7pm on those days
             self.dnd_games = [clean_dnd_game({"title": "Game night", "days": self.dnd_days,
                                               "start": "19:00", "hours": 4})]
+        if isinstance(d.get("season"), dict):
+            sd = d["season"]
+            if sd.get("where") in dict(SEASON_WHERE):
+                self.season["where"] = sd["where"]
+            if sd.get("kind") in dict(SEASON_KINDS):
+                self.season["kind"] = sd["kind"]
+            if sd.get("amount") in ("few", "more"):
+                self.season["amount"] = sd["amount"]
         if isinstance(d.get("hand_best"), int):
             self.hand_best = max(0, d["hand_best"])
         if isinstance(d.get("trivia_mine"), list):
@@ -9085,6 +9373,12 @@ class Pet(QWidget):
             for w in (self, self.bubble_win, self.choice_bar):
                 mac_keep_floating(w)
         try:
+            self.season_tick()
+        except Exception:
+            if self.t % 500 == 0:
+                import traceback
+                traceback.print_exc()
+        try:
             if self.bubble_win is None:
                 self.bubble_win = BubbleWin(self)
             self.bubble_win.follow()
@@ -9602,6 +9896,8 @@ class Pet(QWidget):
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         if self.pad_x or self.pad_y:
             p.translate(self.pad_x, self.pad_y)     # bigger window while she swings
+        if self.season_parts and self.season_now:
+            season_draw(p, self.season_parts, self.season_now, self.t)    # behind her, snow-globe style
 
         # hiding behind a window: don't draw her body where the window covers her
         clip = None
