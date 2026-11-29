@@ -138,6 +138,49 @@ def mac_keep_floating(widget):
         print("keep floating:", ex, file=sys.stderr, flush=True)
 
 
+# ---- mood check-in, habits and the bedtime recap ----
+MOODS = [("great", "\U0001F604", "Great"), ("good", "\U0001F642", "Good"), ("okay", "\U0001F610", "Okay"),
+         ("low", "\U0001F614", "Low"), ("rough", "\U0001F623", "Rough")]
+MOOD_EMOJI = {k: e for k, e, _ in MOODS}
+MOOD_NAME = {k: n for k, _, n in MOODS}
+MOOD_BUTTONS = [(f"{e}\n{n}", k) for k, e, n in MOODS] + [("✕", "close")]
+MOOD_FROM = 11                    # she asks once a day, some time after this hour
+MOOD_REPLY = {
+    "great": ["Yay! That makes me happy too! ✨", "A great day! Let's keep it going~ \U0001F496"],
+    "good": ["Good days are the best~ \U0001F642", "Yay, I'm glad! \U0001F49C"],
+    "okay": ["Okay is okay! I'm right here if you need me~", "Thanks for telling me \U0001F49C"],
+    "low": ["Aww... sending you a big hug \U0001F49C Maybe a little water or a stretch?",
+            "I'm sorry you're feeling low. I'm here with you~ \U0001F49C"],
+    "rough": ["I'm sorry today's rough \U0001F49C Be gentle with yourself, okay?",
+              "Big hug... \U0001F49C Want to take a slow breath with me?"],
+}
+HABIT_MILESTONES = {7: "A whole week! \U0001F31F", 14: "Two weeks strong! \U0001F4AA", 30: "A WHOLE MONTH!! \U0001F3C6",
+                    50: "Fifty days! \U0001F389", 100: "100 DAYS!!! \U0001F451", 365: "A WHOLE YEAR!!! \U0001F386"}
+RECAP_BEFORE = 20                 # minutes before bedtime she sums up your day
+RECAP_NO_BEDTIME = "22:00"        # ...or at this time if you haven't set a bedtime
+
+
+def habit_streak(days, today):
+    """Days in a row, counting today if it's done (or up to yesterday if today isn't done yet)."""
+    have = set(days)
+    d = today if today.isoformat() in have else today - timedelta(days=1)
+    n = 0
+    while d.isoformat() in have:
+        n += 1
+        d -= timedelta(days=1)
+    return n
+
+
+def clean_habit(h):
+    if not isinstance(h, dict):
+        return None
+    name = str(h.get("name", "")).strip()[:40]
+    if not name:
+        return None
+    days = sorted({str(x) for x in (h.get("days") or []) if re.fullmatch(r"\d{4}-\d\d-\d\d", str(x))})
+    return {"name": name, "days": days[-400:]}
+
+
 # ---- seasonal weather: leaves in fall, snow in winter, blossoms in spring, fireflies on summer nights ----
 SEASON_KINDS = [("auto", "Auto (by season)"), ("leaves", "Leaves \U0001F342"), ("snow", "Snow ❄️"),
                 ("blossoms", "Blossoms \U0001F338"), ("fireflies", "Fireflies ✨")]
@@ -2253,6 +2296,63 @@ class CustomizeDialog(QDialog):
         trow.addWidget(add)
         col.addLayout(trow)
 
+        # habits
+        col.addWidget(self.heading("Habits \U0001F331"))
+        tip = QLabel("Tick them off each day and keep your streak going \U0001F525")
+        tip.setStyleSheet("color: #6b5f93; font-size: 11px;")
+        col.addWidget(tip)
+        self.habit_list = self.list_box(4)
+        self.habit_list.itemChanged.connect(self.habit_ticked)
+        col.addWidget(self.habit_list)
+        hrow = QHBoxLayout()
+        self.habit_text = QLineEdit()
+        self.habit_text.setPlaceholderText("New habit (stretch, read 10 pages...)")
+        self.habit_text.setMaxLength(40)
+        self.habit_text.returnPressed.connect(self.habit_add)
+        hrow.addWidget(self.habit_text, 1)
+        add = self.option("Add")
+        add.setCheckable(False)
+        add.clicked.connect(self.habit_add)
+        hrow.addWidget(add)
+        rm = self.option("Delete")
+        rm.setCheckable(False)
+        rm.clicked.connect(self.habit_delete)
+        hrow.addWidget(rm)
+        col.addLayout(hrow)
+
+        # mood
+        col.addWidget(self.heading("Mood this week \U0001F49C"))
+        mrow = QHBoxLayout()
+        mrow.setSpacing(2)
+        self.mood_cells = []
+        for _ in range(7):
+            lab = QLabel()
+            lab.setAlignment(Qt.AlignCenter)
+            lab.setMinimumWidth(30)
+            mrow.addWidget(lab)
+            self.mood_cells.append(lab)
+        mrow.addStretch(1)
+        col.addLayout(mrow)
+        row = self.hrow()
+        row.addWidget(QLabel("Today I feel:"))
+        self.mood_buttons = {}
+        for k, e, name in MOODS:
+            b = self.option(e)
+            b.setToolTip(name)
+            b.clicked.connect(lambda *a, kk=k: (self.pet.log_mood(kk), self.refresh_lists()))
+            self.mood_buttons[k] = b
+            row.addWidget(b)
+        col.addLayout(row)
+        self.mood_on_box = QCheckBox("Digi asks how I'm feeling once a day")
+        self.mood_on_box.toggled.connect(lambda v: self.set_daily("mood_on", v))
+        col.addWidget(self.mood_on_box)
+        self.recap_on_box = QCheckBox("Bedtime recap \U0001F319 (a little summary of my day before bed)")
+        self.recap_on_box.toggled.connect(lambda v: self.set_daily("recap_on", v))
+        col.addWidget(self.recap_on_box)
+        note = QLabel("Your moods and habits stay only on this computer.")
+        note.setStyleSheet("color: #6b5f93; font-size: 11px;")
+        col.addWidget(note)
+
         # reminders
         col.addWidget(self.heading("Reminders \u23F0"))
         self.rem_list = self.list_box(5)
@@ -2322,6 +2422,33 @@ class CustomizeDialog(QDialog):
         pet = self.pet
         if not hasattr(self, "todo_list"):
             return
+        today = date.today()
+        self.habit_list.blockSignals(True)
+        self.habit_list.clear()
+        for h in pet.habits:
+            n = habit_streak(h["days"], today)
+            it = QListWidgetItem(h["name"] + (f"   \U0001F525 {n}" if n > 1 else ""))
+            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+            it.setCheckState(Qt.Checked if today.isoformat() in h["days"] else Qt.Unchecked)
+            self.habit_list.addItem(it)
+        if not pet.habits:
+            it = QListWidgetItem("(add a habit to start a streak!)")
+            it.setFlags(Qt.NoItemFlags)
+            self.habit_list.addItem(it)
+        self.habit_list.blockSignals(False)
+        for k, lab in enumerate(self.mood_cells):
+            d = today - timedelta(days=6 - k)
+            mood = pet.mood_log.get(d.isoformat())
+            day = "Today" if k == 6 else DAY_ORDER[d.weekday()]
+            face = MOOD_EMOJI[mood] if mood else "\u00b7"
+            lab.setText(f"<div style='font-size:18px'>{face}</div>"
+                        f"<div style='font-size:10px; color:#6b5f93'>{day}</div>")
+        for k, b in self.mood_buttons.items():
+            b.setChecked(pet.mood_log.get(today.isoformat()) == k)
+        for box, key in ((self.mood_on_box, "mood_on"), (self.recap_on_box, "recap_on")):
+            box.blockSignals(True)
+            box.setChecked(getattr(pet, key))
+            box.blockSignals(False)
         n = pet.water_today()
         self.water_label.setText(f"Today: {n} of {pet.water['goal']} glasses " + "\U0001F4A7" * min(n, 10))
         self.water_goal.blockSignals(True)
@@ -2416,6 +2543,39 @@ class CustomizeDialog(QDialog):
         self.pet.happy = 15
         self.todo_text.clear()
         self.refresh_lists()
+
+    def habit_ticked(self, item):
+        i = self.habit_list.row(item)
+        if 0 <= i < len(self.pet.habits):
+            QTimer.singleShot(150, lambda: self.pet.habit_toggle(i))
+
+    def habit_add(self):
+        name = self.habit_text.text().strip()
+        if not name:
+            return
+        h = clean_habit({"name": name})
+        if h and len(self.pet.habits) < 30:
+            self.pet.habits.append(h)
+            self.pet.save_custom()
+            self.pet.say(f"New habit: {h['name']}! I'll cheer you on~ \U0001F331", 2600)
+        self.habit_text.clear()
+        self.refresh_lists()
+
+    def habit_delete(self):
+        i = self.habit_list.currentRow()
+        if not 0 <= i < len(self.pet.habits):
+            self.pet.say("Click a habit first, then Delete~", 2200)
+            return
+        h = self.pet.habits[i]
+        if QMessageBox.question(self, "Delete habit",
+                                f"Delete \"{h['name']}\" and its streak?") == QMessageBox.Yes:
+            del self.pet.habits[i]
+            self.pet.save_custom()
+            self.refresh_lists()
+
+    def set_daily(self, key, value):
+        setattr(self.pet, key, bool(value))
+        self.pet.save_custom()
 
     def todo_ticked(self, item):
         if item.checkState() == Qt.Checked:
@@ -4186,6 +4346,8 @@ class BubbleWin(QWidget):
         thought = getattr(self.pet, "bubble_shape", "speech") == "thought"
         inner_w = 196 if where == "above" else 112
         max_h = 120 if where == "above" else 260
+        if text.count("\n") >= 3:
+            max_h += 90                    # a list (like the bedtime recap): let it be taller, not tiny
         flags = 0
         for fl in (Qt.AlignCenter, Qt.TextWordWrap):
             flags |= fl.value if hasattr(fl, "value") else int(fl)
@@ -4552,6 +4714,13 @@ class Pet(QWidget):
         self.rps = {"you": 0, "digi": 0, "tie": 0}   # rock-paper-scissors, all time
         self.rps_game = [0, 0]                       # this game: you, Digi
         self.rps_busy = False                        # mid "rock... paper... scissors..."
+        self.mood_log = {}                # "YYYY-MM-DD": "great" / "good" / "okay" / "low" / "rough"
+        self.mood_on = True               # she asks once a day
+        self.mood_asked = ""              # the day she last asked
+        self.habits = []                  # [{"name", "days": ["YYYY-MM-DD", ...]}]
+        self.recap_on = True              # a little summary of your day before bed
+        self.recap_said = ""
+        self.todo_done = {"date": "", "count": 0}    # to-dos ticked off today
         self.season = {"where": "digi", "kind": "auto", "amount": "few"}   # seasonal weather
         self.season_parts = []                       # around Digi
         self.season_now = None                       # what's falling right now (checked every 2 s)
@@ -5278,6 +5447,11 @@ class Pet(QWidget):
         if 0 <= i < len(self.todos):
             self.todos.pop(i)
             self.save_todos()
+            today = date.today().isoformat()
+            if self.todo_done.get("date") != today:
+                self.todo_done = {"date": today, "count": 0}
+            self.todo_done["count"] += 1             # for the bedtime recap
+            self.save_custom()
             left = len(self.todos)
             if left:
                 self.say(f"Yay! Done! {left} left~", 2800)
@@ -5507,6 +5681,15 @@ class Pet(QWidget):
             dm2 = lm.addMenu(f"Check off a to-do ({len(self.todos)})")
             for i, task in enumerate(self.todos):
                 dm2.addAction(task[:30], lambda *a, i=i: self.finish_todo(i))
+        if self.habits:
+            hm = lm.addMenu("\U0001F331 Habits")
+            today = date.today()
+            for i, h in enumerate(self.habits):
+                n = habit_streak(h["days"], today)
+                self.add_toggle(hm, h["name"][:30] + (f"  \U0001F525{n}" if n > 1 else ""),
+                                today.isoformat() in h["days"], lambda v, i=i: self.habit_toggle(i))
+        lm.addAction("\U0001F49C How I'm feeling...", self.ask_mood)
+        lm.addAction("\U0001F319 My day so far", lambda *a: self.show_recap(False))
         lm.addSeparator()
         lm.addAction("Open my lists (reminders, birthdays...)", lambda *a: self.open_customize(3))
 
@@ -6066,6 +6249,148 @@ class Pet(QWidget):
         self.game_say(f"{vs}  {line}\nYou {g[0]} \u00b7 Digi {g[1]}  (\u2715 to stop)", 45000)
         self.save_custom()
         self.show_choices(RPS_BUTTONS, self.rps_pick, big=True)    # ready for the next round
+
+    # ----- mood check-in -----
+    def daily_busy(self):
+        """Is she in the middle of something (so a check-in or recap should wait)?"""
+        return bool(self.game or self.choice_bar is not None or self.reminder_active or self.med_end
+                    or self.focus_end or self.streaming or self.bed or self.intro_step >= 0
+                    or self.activity or self.dragging or self.menu_open or self.med_asking)
+
+    def check_mood(self):
+        if not self.mood_on:
+            return
+        today = date.today().isoformat()
+        if self.mood_asked == today or today in self.mood_log or datetime.now().hour < MOOD_FROM:
+            return
+        if self.sleep_hours or self.msg or self.daily_busy():
+            return
+        if random.random() < 1 / 300:               # some relaxed moment (about 5 idle minutes in)
+            self.ask_mood()
+
+    def ask_mood(self):
+        self.mood_asked = date.today().isoformat()
+        self.save_custom()
+        self.start_game("mood")
+        self.game_say("How are you feeling today? \U0001F49C", 120000)
+        self.show_choices(MOOD_BUTTONS, self.mood_pick, big=True, timeout=120)
+
+    def mood_pick(self, key):
+        if key == "close":
+            self.game_say("No worries~ \U0001F49C", 1800)
+            self.end_game(2000)
+            return
+        self.log_mood(key)
+        self.game_say(random.choice(MOOD_REPLY[key]), 4500)
+        self.end_game(4700)
+
+    def log_mood(self, key):
+        today = date.today().isoformat()
+        self.mood_log[today] = key
+        self.mood_asked = today
+        self.save_custom()
+        if key in ("great", "good"):
+            self.happy = 40
+            self.jump = 18
+        for _ in range(4 if key in ("great", "good") else 2):
+            self.hearts.append([random.randint(70, 150), 90, 0, "\u2665"])
+        cw = self.custom_win
+        if cw is not None and hasattr(cw, "mood_cells"):
+            cw.refresh_lists()
+
+    # ----- habits -----
+    def habit_toggle(self, i):
+        if not 0 <= i < len(self.habits):
+            return
+        h = self.habits[i]
+        today = date.today()
+        t = today.isoformat()
+        if t in h["days"]:
+            h["days"].remove(t)
+            self.say(f"Okay, {h['name']} isn't done yet today~", 2200)
+        else:
+            h["days"] = sorted(set(h["days"]) | {t})[-400:]
+            n = habit_streak(h["days"], today)
+            line = f"{h['name']} done! " + (f"\U0001F525 {n} days in a row!" if n > 1 else "\u2728")
+            if n in HABIT_MILESTONES:
+                line += " " + HABIT_MILESTONES[n]
+                for _ in range(8):
+                    self.hearts.append([random.randint(40, 180), random.randint(70, 110), 0, "\u2665"])
+            self.say(line, 3200)
+            self.happy = 40
+            self.jump = 20
+        self.save_custom()
+        cw = self.custom_win
+        if cw is not None and hasattr(cw, "habit_list"):
+            cw.refresh_lists()
+
+    # ----- bedtime recap -----
+    def recap_lines(self, tonight=True):
+        today = date.today()
+        t = today.isoformat()
+        lines = ["Here's your day~ \U0001F319" if tonight else "Your day so far~ \u2600\ufe0f"]
+        done = self.todo_done["count"] if self.todo_done.get("date") == t else 0
+        left = len(self.todos)
+        if done or left:
+            lines.append(f"\u2705 {done} to-do{'s' if done != 1 else ''} done" + (f", {left} left" if left else "!"))
+        c, goal = self.water_today(), self.water["goal"]
+        lines.append(f"\U0001F4A7 {c}/{goal} glasses of water" + (" \u2014 goal met! \u2728" if c >= goal else ""))
+        if self.habits:
+            todo = [h["name"] for h in self.habits if t not in h["days"]]
+            line = f"\U0001F331 {len(self.habits) - len(todo)}/{len(self.habits)} habits"
+            if todo:
+                line += " (still: " + ", ".join(todo[:2]) + ("..." if len(todo) > 2 else "") + ")"
+            lines.append(line)
+        if t in self.mood_log:
+            k = self.mood_log[t]
+            lines.append(f"{MOOD_EMOJI[k]} You felt {MOOD_NAME[k].lower()}")
+        if t in self.med_days:
+            lines.append("\U0001F9D8 You meditated with me!")
+        tomorrow = []
+        for b in self.birthdays:
+            if days_until_birthday(b["month"], b["day"], today) == 1:
+                tomorrow.append(f"\U0001F382 {b['name']}'s birthday")
+        for g in self.dnd_games:
+            for st in dnd_starts(g, datetime.now()):
+                if st.date() == today + timedelta(days=1):
+                    tomorrow.append(f"\U0001F3B2 {g['title']} at {st.strftime('%I:%M %p').lstrip('0')}")
+        if tomorrow:
+            lines.append("Tomorrow: " + " \u00b7 ".join(tomorrow[:3]))
+        lines.append("Sleep well~ \U0001F4A4" if tonight else "You're doing great \U0001F49C")
+        return lines
+
+    def recap_day_key(self):
+        return (datetime.now() - timedelta(hours=4)).date().isoformat()   # after-midnight bedtimes count too
+
+    def check_recap(self):
+        if not self.recap_on or self.recap_said == self.recap_day_key():
+            return
+        bed = SLEEP_HOURS[0] if SLEEP_HOURS else RECAP_NO_BEDTIME
+        target = (to_minutes(bed) - RECAP_BEFORE) % 1440
+        now = datetime.now()
+        cur = now.hour * 60 + now.minute
+        if (cur - target) % 1440 >= 60:              # its hour before bedtime only
+            return
+        if self.msg or self.daily_busy():
+            return
+        self.recap_said = self.recap_day_key()
+        self.save_custom()
+        self.show_recap(True)
+
+    def show_recap(self, tonight=False):
+        self.start_game("recap")
+        self.game_say("\n".join(self.recap_lines(tonight)), 120000)
+        btn = ("\U0001F319\nGoodnight", "bye") if tonight else ("\U0001F49C\nThanks!", "bye")
+        self.show_choices([btn, ("\u2715", "close")], lambda k: self.recap_done(k, tonight), big=True, timeout=120)
+
+    def recap_done(self, key, tonight):
+        if key == "bye":
+            self.game_say("Goodnight! Sweet dreams~ \U0001F49C" if tonight else "Anytime! \U0001F49C", 2500)
+            self.happy = 20
+            self.end_game(2700)
+        else:
+            self.msg = None
+            self.end_game(500)
 
     # ----- seasonal weather -----
     def season_kind(self):
@@ -7889,7 +8214,10 @@ class Pet(QWidget):
                            "med_volume": self.med_volume, "med_chime": self.med_chime,
                            "intro_done": self.intro_done, "rps": self.rps,
                            "trivia_best": self.trivia_best, "trivia_mine": self.trivia_mine,
-                           "hand_best": self.hand_best, "season": self.season}, f)
+                           "hand_best": self.hand_best, "season": self.season,
+                           "mood_log": dict(sorted(self.mood_log.items())[-120:]), "mood_on": self.mood_on,
+                           "mood_asked": self.mood_asked, "habits": self.habits, "recap_on": self.recap_on,
+                           "recap_said": self.recap_said, "todo_done": self.todo_done}, f)
         except Exception:
             pass
 
@@ -7913,6 +8241,20 @@ class Pet(QWidget):
             # game nights from before the D&D tab: one game, 7pm on those days
             self.dnd_games = [clean_dnd_game({"title": "Game night", "days": self.dnd_days,
                                               "start": "19:00", "hours": 4})]
+        if isinstance(d.get("mood_log"), dict):
+            self.mood_log = {str(k): v for k, v in d["mood_log"].items()
+                             if v in MOOD_NAME and re.fullmatch(r"\d{4}-\d\d-\d\d", str(k))}
+        for k in ("mood_on", "recap_on"):
+            if isinstance(d.get(k), bool):
+                setattr(self, k, d[k])
+        for k in ("mood_asked", "recap_said"):
+            if isinstance(d.get(k), str):
+                setattr(self, k, d[k])
+        if isinstance(d.get("habits"), list):
+            self.habits = [h for h in (clean_habit(x) for x in d["habits"]) if h][:30]
+        td = d.get("todo_done")
+        if isinstance(td, dict) and isinstance(td.get("count"), int):
+            self.todo_done = {"date": str(td.get("date", "")), "count": max(0, td["count"])}
         if isinstance(d.get("season"), dict):
             sd = d["season"]
             if sd.get("where") in dict(SEASON_WHERE):
@@ -9624,6 +9966,8 @@ class Pet(QWidget):
             self.check_greeting()
             self.check_reminders()
             self.check_dnd_mode()
+            self.check_mood()
+            self.check_recap()
             self.check_timers()
             self.check_focus()
             self.check_meditation()
