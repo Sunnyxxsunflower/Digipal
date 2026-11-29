@@ -2343,12 +2343,12 @@ class CustomizeDialog(QDialog):
             self.mood_buttons[k] = b
             row.addWidget(b)
         col.addLayout(row)
-        self.mood_on_box = QCheckBox("Digi asks how I'm feeling once a day")
+        self.mood_on_box, r = self.wrap_check("Digi asks how I'm feeling once a day")
         self.mood_on_box.toggled.connect(lambda v: self.set_daily("mood_on", v))
-        col.addWidget(self.mood_on_box)
-        self.recap_on_box = QCheckBox("Bedtime recap \U0001F319 (a little summary of my day before bed)")
+        col.addLayout(r)
+        self.recap_on_box, r = self.wrap_check("Bedtime recap \U0001F319 (a little summary of my day before bed)")
         self.recap_on_box.toggled.connect(lambda v: self.set_daily("recap_on", v))
-        col.addWidget(self.recap_on_box)
+        col.addLayout(r)
         note = QLabel("Your moods and habits stay only on this computer.")
         note.setStyleSheet("color: #6b5f93; font-size: 11px;")
         col.addWidget(note)
@@ -2389,9 +2389,9 @@ class CustomizeDialog(QDialog):
         crow.addWidget(QLabel("days"))
         crow.addStretch(1)
         cl.addLayout(crow)
-        self.cycle_notify = QCheckBox("Gentle heads-ups from Digi (never while streaming)")
+        self.cycle_notify, r = self.wrap_check("Gentle heads-ups from Digi (never while streaming)")
         self.cycle_notify.toggled.connect(lambda v: self.cycle_set("notify", v))
-        cl.addWidget(self.cycle_notify)
+        cl.addLayout(r)
         note = QLabel("Her guesses come from your past cycles, so they're just estimates. "
                       "Everything stays only on this computer.")
         note.setWordWrap(True)
@@ -2411,10 +2411,10 @@ class CustomizeDialog(QDialog):
         col.addLayout(self.small_buttons([("Add", self.trivia_add), ("Change", self.trivia_edit),
                                           ("Delete", self.trivia_delete)]))
         col.addSpacing(8)
-        self.cycle_on = QCheckBox("Show cycle tracker \U0001F338")
-        self.cycle_on.setStyleSheet("color: #8a80aa; font-size: 11px;")
+        self.cycle_on, r = self.wrap_check("Show cycle tracker \U0001F338")
+        self.cycle_on.label.setStyleSheet("color: #8a80aa; font-size: 11px;")
         self.cycle_on.toggled.connect(self.cycle_toggle)
-        col.addWidget(self.cycle_on)
+        col.addLayout(r)
         col.addStretch(1)
         return w
 
@@ -2694,12 +2694,12 @@ class CustomizeDialog(QDialog):
         col.addWidget(self.dnd_list)
         col.addLayout(self.small_buttons([("Add", self.dnd_add), ("Change", self.dnd_edit),
                                           ("Delete", self.dnd_delete)]))
-        self.dnd_use_name = QCheckBox("During games, call me by my character's name")
+        self.dnd_use_name, r = self.wrap_check("During games, call me by my character's name")
         self.dnd_use_name.toggled.connect(lambda v: self.dnd_opt("use_name", v))
-        col.addWidget(self.dnd_use_name)
-        self.dnd_dress = QCheckBox("Dress up for games (GM: book, player: sword)")
+        col.addLayout(r)
+        self.dnd_dress, r = self.wrap_check("Dress up for games (GM: book, player: sword)")
         self.dnd_dress.toggled.connect(lambda v: self.dnd_opt("dress", v))
-        col.addWidget(self.dnd_dress)
+        col.addLayout(r)
 
         # initiative
         col.addWidget(self.heading("Initiative \u2694\ufe0f"))
@@ -3483,6 +3483,22 @@ class CustomizeDialog(QDialog):
         self.sleep_from.setEnabled(self.sleep_on.isChecked())
         self.sleep_to.setEnabled(self.sleep_on.isChecked())
         self.pet.save_custom()
+
+    def wrap_check(self, text):
+        """A tick box whose words wrap onto more lines instead of being cut off on the phone.
+        Returns (the box, the row to add to the page)."""
+        box = QCheckBox()
+        lab = QLabel(text)
+        lab.setWordWrap(True)
+        lab.setMinimumWidth(40)
+        lab.mousePressEvent = lambda e: box.toggle()      # clicking the words ticks it too
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(6)
+        row.addWidget(box, 0, Qt.AlignTop)
+        row.addWidget(lab, 1)
+        box.label = lab
+        return box, row
 
     def heading(self, text):
         lab = QLabel(text)
