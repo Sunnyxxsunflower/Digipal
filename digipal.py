@@ -138,6 +138,45 @@ def mac_keep_floating(widget):
         print("keep floating:", ex, file=sys.stderr, flush=True)
 
 
+# ---- achievements: each one earns a title (and a few earn something special). Earned is forever. ----
+ACHIEVEMENTS = [
+    # id, title, how to earn it, reward
+    ("first_breath", "Calm Beginner", "Meditate with Digi for the first time", None),
+    ("float", "Cloud Sitter", "Meditate 7 days in a row", "float"),
+    ("zen", "Zen Master", "Meditate 100 minutes in all", None),
+    ("hydro", "Hydration Hero", "Hit your water goal 7 days in a row", "bottle"),
+    ("habit7", "Habit Builder", "Keep a habit going 7 days in a row", None),
+    ("habit30", "Streak Keeper", "Keep a habit going 30 days in a row", None),
+    ("habit100", "Habit Legend", "Keep a habit going 100 days in a row", None),
+    ("trivia10", "Trivia Master", "Get a perfect 10/10 in trivia", None),
+    ("trivia_all", "Know-It-All", "Finish a trivia round in all six categories", None),
+    ("hand5", "Mind Reader", "Guess which hand right 5 times in a row", None),
+    ("party", "Party Member", "Have your first game night with Digi", None),
+    ("adventurer", "Seasoned Adventurer", "Have 10 game nights with Digi", None),
+    ("heart", "Heart Keeper", "Check in with your mood on 7 days", None),
+]
+ACH = {a[0]: a for a in ACHIEVEMENTS}
+REWARD_NAMES = {"bottle": "a water bottle \U0001F4A7 (it's in your outfits now!)",
+                "float": "floating meditation \u2728 (I can hover over my zafu now!)"}
+TRIVIA_THEMES = ("anime", "games", "tabletop", "books", "general", "digi")
+
+
+def best_run(days):
+    """The longest run of days in a row in this list of dates."""
+    ds = sorted({d for d in days if isinstance(d, str)})
+    best = run = 0
+    prev = None
+    for d in ds:
+        try:
+            cur = date.fromisoformat(d)
+        except ValueError:
+            continue
+        run = run + 1 if prev is not None and cur - prev == timedelta(days=1) else 1
+        best = max(best, run)
+        prev = cur
+    return best
+
+
 # ---- mood check-in, habits and the bedtime recap ----
 MOODS = [("great", "\U0001F604", "Great"), ("good", "\U0001F642", "Good"), ("okay", "\U0001F610", "Okay"),
          ("low", "\U0001F614", "Low"), ("rough", "\U0001F623", "Rough")]
@@ -698,26 +737,28 @@ IDLE_LINES = ["...", "Keep going!", "I'm here!", "Snack time?", "Stretch your sh
 SING_LINES = ["la la la~", "lalala~", "la la~ la la~", "~la la la~", "lala~"]
 
 ACC_MODES = ["auto", "santa", "witch", "party", "heart", "ears", "flower", "scarf",
-             "sunhat", "beret", "bunny", "glasses", "bow", "star", "book", "sword", "none"]
+             "sunhat", "beret", "bunny", "glasses", "bow", "star", "book", "sword", "bottle", "none"]
 ACC_NAMES = {"auto": "Outfit: seasonal", "santa": "Santa hat!", "witch": "Witch hat! \U0001F383",
              "party": "Party hat! \U0001F389", "heart": "Heart clip! \u2665",
              "ears": "Cat ears! Nya~", "flower": "A little flower!", "scarf": "Cozy scarf!",
              "sunhat": "Sun hat! \u2600", "beret": "A cozy beret~ \U0001F342", "bunny": "Bunny ears! Hop hop~",
              "glasses": "Ooh, smart glasses!", "bow": "A big bow! \U0001F380", "star": "A little star! \u2B50",
              "book": "My dragon book! \U0001F409", "sword": "En garde! \u2694\ufe0f",
+             "bottle": "Stay hydrated! \U0001F4A7",
              "none": "No outfit"}
 # drawn outfits are pinned to her head in every picture; these are the poses where a flat
 # drawing can sit right at all (not lying down asleep, not peeking around a window)
 ACC_DROP_OK = {"idle", "blink", "happy", "walk", "sing", "surprised", "sitfloor", "typing", "cuddle_teddy",
-               "cuddle_ball", "meditate", "sit", "shy", "scared", "shiver", "camera", "gaming"}
+               "cuddle_ball", "meditate", "meditatefloat", "sit", "shy", "scared", "shiver", "camera",
+               "gaming"}
 ACC_MENU = [("auto", "Seasonal (changes by month)"), ("santa", "Santa hat"),
             ("witch", "Witch hat"), ("party", "Party hat"), ("heart", "Heart clip"),
             ("ears", "Cat ears"), ("flower", "Flower"),
             ("scarf", "Scarf"), ("sunhat", "Sun hat"), ("beret", "Beret"), ("bunny", "Bunny ears"),
             ("glasses", "Glasses"), ("bow", "Big bow"), ("star", "Star clip"),
-            ("book", "Dragon book"), ("sword", "Sword"), ("none", "Nothing")]
+            ("book", "Dragon book"), ("sword", "Sword"), ("bottle", "Water bottle"), ("none", "Nothing")]
 # things she holds in her hand instead of wearing on her head: hidden while her hands are busy
-HAND_ACCS = ("book", "sword")
+HAND_ACCS = ("book", "sword", "bottle")
 HAND_BUSY = ("typing", "camera", "gaming", "cuddle_", "meditate", "stretch", "shy", "shiver",
              "scared", "umbrella", "peek", "sleep_")
 
@@ -3215,6 +3256,9 @@ class CustomizeDialog(QDialog):
         self.med_stats = QLabel("")
         self.med_stats.setWordWrap(True)
         col.addWidget(self.med_stats)
+        self.float_box, r = self.wrap_check("Float above my zafu \u2728")
+        self.float_box.toggled.connect(lambda v: (setattr(self.pet, "med_float", bool(v)), self.pet.save_custom()))
+        col.addLayout(r)
 
         # focus timer, with a Calm sound
         col.addWidget(self.heading("Focus timer \U0001F3A7"))
@@ -3413,8 +3457,66 @@ class CustomizeDialog(QDialog):
         lab = QLabel("\U0001F3B2 Game nights have their own tab now!")
         lab.setStyleSheet("color: #6b5f93; font-size: 11px;")
         col.addWidget(lab)
+
+        # achievements
+        col.addWidget(self.heading("Achievements \U0001F3C6"))
+        self.ach_count = QLabel()
+        self.ach_count.setStyleSheet("color: #6b5f93; font-size: 11px;")
+        col.addWidget(self.ach_count)
+        self.ach_list = self.list_box(7)
+        self.ach_list.setWordWrap(True)
+        col.addWidget(self.ach_list)
+        trow = QHBoxLayout()
+        trow.addWidget(QLabel("My title:"))
+        self.title_pick = QComboBox()
+        self.title_pick.currentIndexChanged.connect(self.pick_title)
+        trow.addWidget(self.title_pick, 1)
+        col.addLayout(trow)
+        tip = QLabel("Digi greets you with your title, like \"Good morning, Trivia Master!\" "
+                     "Anything you earn stays yours forever.")
+        tip.setWordWrap(True)
+        tip.setStyleSheet("color: #6b5f93; font-size: 11px;")
+        col.addWidget(tip)
         col.addStretch(1)
         return w
+
+    def refresh_achievements(self):
+        pet = self.pet
+        if not hasattr(self, "ach_list"):
+            return
+        self.ach_list.clear()
+        earned = [a for a in ACHIEVEMENTS if a[0] in pet.achievements]
+        self.ach_count.setText(f"{len(earned)} of {len(ACHIEVEMENTS)} earned")
+        for aid, title, how, reward in ACHIEVEMENTS:
+            gift = {"bottle": "  \U0001F381 water bottle", "float": "  \U0001F381 floating meditation"}.get(reward, "")
+            if aid in pet.achievements:
+                when = date.fromisoformat(pet.achievements[aid]).strftime("%b %d").replace(" 0", " ")
+                it = QListWidgetItem(f"\U0001F3C6 {title} \u2014 {how} ({when}){gift}")
+                f = it.font()
+                f.setBold(True)
+                it.setFont(f)
+            else:
+                have, need = pet.ach_progress(aid)
+                prog = f" ({have}/{need})" if need > 1 else ""
+                it = QListWidgetItem(f"\U0001F512 ??? \u2014 {how}{prog}{gift}")
+                it.setForeground(QColor("#8a80aa"))
+            self.ach_list.addItem(it)
+        self.title_pick.blockSignals(True)
+        self.title_pick.clear()
+        self.title_pick.addItem("(no title)", "")
+        for aid, title, how, reward in earned:
+            self.title_pick.addItem(title, title)
+        k = self.title_pick.findData(pet.title)
+        self.title_pick.setCurrentIndex(max(0, k))
+        self.title_pick.setEnabled(bool(earned))
+        self.title_pick.blockSignals(False)
+
+    def pick_title(self, i):
+        t = self.title_pick.itemData(i) or ""
+        self.pet.title = t
+        self.pet.save_custom()
+        if t:
+            self.pet.say(f"Okay, {t}! \u2728", 2200)
 
     def find_city(self):
         q = self.city_box.text().strip()
@@ -3516,6 +3618,7 @@ class CustomizeDialog(QDialog):
         pet = self.pet
         self.refresh_lists()
         self.refresh_dnd()
+        self.refresh_achievements()
         for k, b in self.style_hair_buttons.items():
             b.setChecked(k == pet.hairstyle)
         for (key, k), b in self.season_buttons.items():
@@ -3524,6 +3627,14 @@ class CustomizeDialog(QDialog):
             b.setChecked(k == pet.bubble_mode)
         for k, b in getattr(self, "sound_buttons", {}).items():
             b.setChecked(k == pet.med_sound)
+        if hasattr(self, "float_box"):
+            earned = pet.has_reward("float")
+            self.float_box.blockSignals(True)
+            self.float_box.setChecked(earned and pet.med_float)
+            self.float_box.setEnabled(earned)
+            self.float_box.blockSignals(False)
+            self.float_box.label.setText("Float above my zafu \u2728" if earned else
+                                         "\U0001F512 Float above my zafu \u2728 (earn it: meditate 7 days in a row)")
         for k, b in getattr(self, "focus_sound_buttons", {}).items():
             b.setChecked(k == pet.focus_sound)
         if hasattr(self, "focus_stop_btn"):
@@ -3559,6 +3670,12 @@ class CustomizeDialog(QDialog):
             b.setChecked((k or None) == (pet.hair_color.upper() if pet.hair_color else None))
         for k, b in self.outfit_buttons.items():
             b.setChecked(k == pet.acc_mode)
+        bb = self.outfit_buttons.get("bottle")
+        if bb is not None:
+            earned = pet.has_reward("bottle")
+            bb.setEnabled(earned)
+            bb.setText("Water bottle" if earned else "\U0001F512 Water bottle")
+            bb.setToolTip("" if earned else "Earn it: hit your water goal 7 days in a row")
         for k, b in self.style_buttons.items():
             b.setChecked(k == pet.outfit_style)
         self.update_preview()
@@ -4730,6 +4847,14 @@ class Pet(QWidget):
         self.rps = {"you": 0, "digi": 0, "tie": 0}   # rock-paper-scissors, all time
         self.rps_game = [0, 0]                       # this game: you, Digi
         self.rps_busy = False                        # mid "rock... paper... scissors..."
+        self.achievements = {}            # id: the day you earned it
+        self.title = ""                   # a title of yours she greets you with (from achievements)
+        self.med_float = True             # float over the zafu (once earned)
+        self.water_days = []              # days you hit your water goal
+        self.dnd_sessions = 0             # game nights she's been there for
+        self.trivia_played = []           # trivia categories you've finished a round in
+        self.trivia_perfect = False
+        self.ach_queue = []               # unlocked, waiting for her to celebrate
         self.mood_log = {}                # "YYYY-MM-DD": "great" / "good" / "okay" / "low" / "rough"
         self.mood_on = True               # she asks once a day
         self.mood_asked = ""              # the day she last asked
@@ -5120,8 +5245,11 @@ class Pet(QWidget):
             return
         now = datetime.now()
         h, wd = now.hour, now.weekday()
-        # ", name" when you've told her what to call you (Customize -> "Call me")
-        nm = (", " + self.call_name()) if self.call_name() else ""
+        # ", name" when you've told her what to call you (Customize -> "Call me"), with your title
+        who = self.call_name()
+        if self.title and not self.dnd_now():
+            who = f"{self.title} {who}".strip()
+        nm = (", " + who) if who else ""
         if 5 <= h < 12:
             lines = [f"Good morning{nm}! \u2600\ufe0f", "Morning~ Did you have breakfast?",
                      "Rise and shine! Let's have a good day!"]
@@ -5263,7 +5391,7 @@ class Pet(QWidget):
         elif time.time() < self.stretch_until and not self.dragging:
             want = [("stretch", 4), ("happy", 3)]
         elif self.med_end and not self.dragging:
-            want = [("meditate", 6), ("sitfloor", 6)]
+            want = ([("meditatefloat", 6)] if self.float_on() else []) + [("meditate", 6), ("sitfloor", 6)]
         elif self.movie_settled():
             want = [("sitfloor", 5)]
         elif self.gaming and self.corner_settled():
@@ -5706,6 +5834,8 @@ class Pet(QWidget):
                                 today.isoformat() in h["days"], lambda v, i=i: self.habit_toggle(i))
         lm.addAction("\U0001F49C How I'm feeling...", self.ask_mood)
         lm.addAction("\U0001F319 My day so far", lambda *a: self.show_recap(False))
+        lm.addAction(f"\U0001F3C6 My achievements ({len(self.achievements)}/{len(ACHIEVEMENTS)})",
+                     lambda *a: self.open_customize(1))
         lm.addSeparator()
         lm.addAction("Open my lists (reminders, birthdays...)", lambda *a: self.open_customize(3))
 
@@ -5733,6 +5863,8 @@ class Pet(QWidget):
 
         om = menu.addMenu("\U0001F457 Outfit")
         for key, label in ACC_MENU:
+            if key == "bottle" and not self.has_reward("bottle"):
+                continue                          # a reward: shows up once you've earned it
             self.add_toggle(om, label, self.acc_mode == key,
                             lambda v, k=key: self.set_outfit(k))
         om.addSeparator()
@@ -5906,6 +6038,11 @@ class Pet(QWidget):
         self.water_today()
         self.water["count"] += 1
         self.save_water()
+        if self.water["count"] >= self.water["goal"]:
+            today = date.today().isoformat()
+            if today not in self.water_days:
+                self.water_days.append(today)            # a goal day (for Hydration Hero)
+                self.save_custom()
         c, goal = self.water["count"], self.water["goal"]
         if self.reminder_active and "water" in self.last_reminder.lower():
             self.dismiss_reminder()
@@ -6266,6 +6403,77 @@ class Pet(QWidget):
         self.save_custom()
         self.show_choices(RPS_BUTTONS, self.rps_pick, big=True)    # ready for the next round
 
+    # ----- achievements -----
+    def ach_progress(self, aid):
+        """(how far you are, how far you need to go) for one achievement."""
+        today = date.today()
+        if aid == "first_breath":
+            return min(1, len(self.med_days)), 1
+        if aid == "float":
+            return max(habit_streak(self.med_days, today), min(best_run(self.med_days), 7)), 7
+        if aid == "zen":
+            return min(self.med_total, 100), 100
+        if aid == "hydro":
+            return max(habit_streak(self.water_days, today), min(best_run(self.water_days), 7)), 7
+        if aid in ("habit7", "habit30", "habit100"):
+            need = {"habit7": 7, "habit30": 30, "habit100": 100}[aid]
+            have = max([best_run(h["days"]) for h in self.habits] or [0])
+            return min(have, need), need
+        if aid == "trivia10":
+            return int(self.trivia_perfect or TRIVIA_ROUND in self.trivia_best.values()), 1
+        if aid == "trivia_all":       # (best scores also mean a finished round, from before this counter)
+            return len((set(self.trivia_played) | set(self.trivia_best)) & set(TRIVIA_THEMES)), 6
+        if aid == "hand5":
+            return min(self.hand_best, 5), 5
+        if aid == "party":
+            return min(self.dnd_sessions, 1), 1
+        if aid == "adventurer":
+            return min(self.dnd_sessions, 10), 10
+        if aid == "heart":
+            return min(len(self.mood_log), 7), 7
+        return 0, 1
+
+    def has_reward(self, reward):
+        return any(ACH[a][3] == reward for a in self.achievements)
+
+    def check_achievements(self):
+        new = []
+        for aid, title, how, reward in ACHIEVEMENTS:
+            if aid in self.achievements:
+                continue
+            have, need = self.ach_progress(aid)
+            if have >= need:
+                self.achievements[aid] = date.today().isoformat()
+                new.append(aid)
+        if new:
+            self.save_custom()
+            self.ach_queue += new
+            cw = self.custom_win
+            if cw is not None and hasattr(cw, "ach_list"):
+                cw.refresh()
+
+    def celebrate_achievement(self):
+        """Say the next unlocked achievement out loud, when she's free."""
+        if not self.ach_queue or self.msg or self.game or self.choice_bar is not None or self.reminder_active:
+            return
+        aid = self.ach_queue.pop(0)
+        _, title, how, reward = ACH[aid]
+        line = f"\U0001F3C6 Achievement unlocked: {title}! ({how})"
+        if reward:
+            line += f" You earned {REWARD_NAMES[reward]}"
+        if not self.title:
+            self.title = title                   # your first title: she starts using it right away
+            self.save_custom()
+            line += f" I'll call you {title} now~ (change it in Customize \u2192 Me)"
+        self.say(line, 7000)
+        self.happy = 60
+        self.jump = 24
+        for _ in range(8):
+            self.hearts.append([random.randint(40, 180), random.randint(70, 110), 0, "\u2665"])
+
+    def float_on(self):
+        return self.med_float and self.has_reward("float") and "meditatefloat" in self.frames
+
     # ----- mood check-in -----
     def daily_busy(self):
         """Is she in the middle of something (so a check-in or recap should wait)?"""
@@ -6612,6 +6820,12 @@ class Pet(QWidget):
             line = "Nice job!"
         else:
             line = "Good try~ we'll study together! \U0001F4DA"
+        if n == TRIVIA_ROUND:
+            if cat not in self.trivia_played:
+                self.trivia_played.append(cat)
+            if score == n:
+                self.trivia_perfect = True
+            self.save_custom()
         best = self.trivia_best.get(cat)
         if n == TRIVIA_ROUND and (best is None or score > best):
             if best is not None:
@@ -8233,7 +8447,10 @@ class Pet(QWidget):
                            "hand_best": self.hand_best, "season": self.season,
                            "mood_log": dict(sorted(self.mood_log.items())[-120:]), "mood_on": self.mood_on,
                            "mood_asked": self.mood_asked, "habits": self.habits, "recap_on": self.recap_on,
-                           "recap_said": self.recap_said, "todo_done": self.todo_done}, f)
+                           "recap_said": self.recap_said, "todo_done": self.todo_done,
+                           "achievements": self.achievements, "title": self.title, "med_float": self.med_float,
+                           "water_days": self.water_days[-400:], "dnd_sessions": self.dnd_sessions,
+                           "trivia_played": self.trivia_played, "trivia_perfect": self.trivia_perfect}, f)
         except Exception:
             pass
 
@@ -8257,6 +8474,20 @@ class Pet(QWidget):
             # game nights from before the D&D tab: one game, 7pm on those days
             self.dnd_games = [clean_dnd_game({"title": "Game night", "days": self.dnd_days,
                                               "start": "19:00", "hours": 4})]
+        if isinstance(d.get("achievements"), dict):
+            self.achievements = {k: str(v) for k, v in d["achievements"].items() if k in ACH}
+        if isinstance(d.get("title"), str) and (d["title"] in self.achievements or not d["title"]):
+            self.title = d["title"]
+        if isinstance(d.get("med_float"), bool):
+            self.med_float = d["med_float"]
+        if isinstance(d.get("water_days"), list):
+            self.water_days = [x for x in d["water_days"] if isinstance(x, str)][-400:]
+        if isinstance(d.get("dnd_sessions"), int):
+            self.dnd_sessions = max(0, d["dnd_sessions"])
+        if isinstance(d.get("trivia_played"), list):
+            self.trivia_played = [x for x in d["trivia_played"] if x in TRIVIA_NAMES]
+        if isinstance(d.get("trivia_perfect"), bool):
+            self.trivia_perfect = d["trivia_perfect"]
         if isinstance(d.get("mood_log"), dict):
             self.mood_log = {str(k): v for k, v in d["mood_log"].items()
                              if v in MOOD_NAME and re.fullmatch(r"\d{4}-\d\d-\d\d", str(k))}
@@ -8428,7 +8659,7 @@ class Pet(QWidget):
         s = self.dnd_now() if self.dnd_games else None
         if s and self.dnd_opts.get("dress", True):
             return "book" if s[0]["role"] == "dm" else "sword"      # game time!
-        if self.acc_mode == "none":
+        if self.acc_mode == "none" or (self.acc_mode == "bottle" and not self.has_reward("bottle")):
             return None
         if self.acc_mode != "auto":
             return self.acc_mode
@@ -9262,6 +9493,8 @@ class Pet(QWidget):
                     self.say(random.choice(lines).format(name=name, title=g["title"]), 5000)
                     self.happy = 40
                     self.jump = 20
+                self.dnd_sessions += 1                    # a game night with Digi there
+                self.save_custom()
             self.dnd_last = (g, st, end)
             return
         last = getattr(self, "dnd_last", None)
@@ -9984,6 +10217,9 @@ class Pet(QWidget):
             self.check_dnd_mode()
             self.check_mood()
             self.check_recap()
+            if self.t % 125 == 7:                     # every 5 seconds
+                self.check_achievements()
+            self.celebrate_achievement()
             self.check_timers()
             self.check_focus()
             self.check_meditation()
@@ -10082,6 +10318,20 @@ class Pet(QWidget):
             p.setBrush(QBrush(QColor("#ff7eb6")))
             p.drawPolygon(QPolygonF([QPointF(5, -3), QPointF(7.5, -3), QPointF(7.5, 5),
                                      QPointF(6.2, 3.5), QPointF(5, 5)]))   # ribbon bookmark
+        elif acc == "bottle":
+            p.translate(147, 168 + b)
+            p.rotate(14)
+            p.setBrush(QBrush(QColor("#d4f1f8")))
+            p.drawRoundedRect(QRectF(-6, -20, 12, 24), 4, 4)               # bottle
+            p.setPen(Qt.NoPen)
+            p.setBrush(QBrush(QColor("#5fb7d9")))
+            p.drawRoundedRect(QRectF(-5.3, -9, 10.6, 12.3), 3, 3)          # water
+            p.setPen(QPen(dark, 1.3))
+            p.setBrush(QBrush(QColor("#b9a6e8")))
+            p.drawRoundedRect(QRectF(-4.5, -25, 9, 6), 2, 2)               # cap
+            p.setPen(Qt.NoPen)
+            p.setBrush(QBrush(QColor("#ff7eb6")))
+            p.drawEllipse(QPointF(0, -3), 1.8, 1.8)                        # heart sticker
         else:
             p.translate(147, 168 + b)
             p.rotate(28)
