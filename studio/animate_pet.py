@@ -1707,17 +1707,18 @@ PROPS2["zafu"] = z
 glow_m = prop_mat("float_glow", "#ffe9a8", glow=(1.0, 0.92, 0.62, 1))
 spark_m = prop_mat("float_spark", "#fff6cc", glow=(1.0, 0.96, 0.78, 1))
 fg = []
-bpy.ops.mesh.primitive_torus_add(major_radius=0.42, minor_radius=0.018, major_segments=64, minor_segments=8,
-                                 location=(0, 0.06, 0.47))
-o = made()
-o.scale = (1, 1, 0.6)
-fg.append(obj_part(o, glow_m, None))
-SPARKS = []
+SPARKS = []                                         # twinkling stars beside her, clear of her hair
 for k in range(4):
-    o = star_mesh("FloatSpark%d" % k, 0.05, 0.02, 0.01)
+    o = star_mesh("FloatSpark%d" % k, 0.075, 0.03, 0.012)
     o.rotation_euler = (math.radians(90), 0, 0)
     fg.append(obj_part(o, spark_m, None, smooth=False))
     SPARKS.append(o)
+MOTES = []                                          # little glowing lights in the gap under her
+for k in range(3):
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=8, radius=0.035)
+    o = made()
+    fg.append(obj_part(o, glow_m, None))
+    MOTES.append(o)
 PROPS2["floatglow"] = fg
 
 # a game controller for video game mode: lilac, with a d-pad, two sticks and four pastel buttons.
@@ -2973,7 +2974,7 @@ def render_states():
         show2("zafu")
         show2("floatglow")
         set_eyes("sleepy")
-        ROOT.location = (0, 0, -0.30 + 0.20 + 0.035 * w)   # up off the cushion, bobbing
+        ROOT.location = (0, 0, -0.30 + 0.28 + 0.035 * w)   # up off the cushion, bobbing
         for s in (-1, 1):
             for o in LEG[s].children_recursive:
                 if not o.hide_render:
@@ -2983,9 +2984,13 @@ def render_states():
         aim_arm(-1, (-0.19, -0.36, 0.64 + 0.01 * w))
         tilt(HEAD, 1.5 * w)
         tails(2.5 * w, 2.5 * w)
-        for k, o in enumerate(SPARKS):                  # sparkles circling slowly around her
-            a = 2 * math.pi * (k / 4 + i / 32)
-            o.location = (0.62 * math.cos(a), -0.3, 0.75 + 0.45 * (k % 2) + 0.06 * math.sin(a * 2))
+        for k, o in enumerate(SPARKS):                  # stars beside her, twinkling in turn
+            side = -1 if k % 2 == 0 else 1
+            o.location = (side * (0.8 + 0.06 * (k // 2)), -0.5, 0.58 + 0.3 * (k // 2) + 0.03 * wave(i + 2 * k, 8))
+            tw = 0.7 + 0.5 * abs(math.sin(math.pi * (i + 2 * k) / 8))
+            o.scale = (tw, tw, tw)
+        for k, o in enumerate(MOTES):                   # lights floating in the gap under her
+            o.location = (-0.24 + 0.24 * k, -0.45, 0.44 + 0.025 * wave(i + 3 * k, 8))
         shoot("meditatefloat", i)
 
     # gaming: sitting on the floor in her corner, holding her controller up in front of her and
