@@ -1346,7 +1346,7 @@ OUTFITS["star"].append(hat_part(star_mesh("StarClip", 0.2, 0.085, 0.06), yolk, S
 # These ride on her arm frames, so they follow her hand in every pose. Poses where her hands are
 # busy (typing, hugging, the camera...) aren't rendered with them: the app shows her without.
 HAND_ITEMS = ("book", "sword", "bottle", "horn")
-HAND_BUSY = ("typing", "camera", "gaming", "cuddle_", "meditate", "stretch", "shy", "shiver",
+HAND_BUSY = ("typing", "camera", "gaming", "cuddle_", "meditate", "stretch", "shy", "shiver", "partydance",
              "scared", "umbrella", "peek", "sleep_")
 HAND_AT = Vector((0.32, 0, -0.44))      # her mitten, relative to the shoulder pivot (ARM_REST)
 
@@ -1562,36 +1562,50 @@ bv.segments = 3
 OUTFITS["tophat"].append(hat_part(o, hat_glitter, TOPHAT, (0, 0, 0.18)))           # the tall crown
 bpy.ops.mesh.primitive_cone_add(vertices=64, radius1=0.164, radius2=0.167, depth=0.065)
 OUTFITS["tophat"].append(hat_part(made(), gold_trim, TOPHAT, (0, 0, 0.075)))       # gold band
+update()
+_front = TOPHAT.matrix_world.to_3x3().normalized().inverted() @ Vector((0, -1, 0))   # toward you
+_front.z = 0
+_front.normalize()
 OUTFITS["tophat"].append(hat_part(star_mesh("TopHatStar", 0.06, 0.026, 0.02), yolk, TOPHAT,
-                                  (0, -0.166, 0.075), (math.radians(90), 0, 0)))  # a star on the band
+                                  tuple(_front * 0.166 + Vector((0, 0, 0.075))),
+                                  _front.to_track_quat("Z", "Y").to_euler()))     # a star on the band
 
 # -- the party horn: a pink cone with gold stripes, a gold rim and a fringe of blue and gold strips
 #    at the bell. Held by the mouthpiece in her right hand, pointing up and out, tipped toward you
 #    so it stays in front of her twin tails.
 horn_pink = outfit_mat("of_hornpink", "#ff7eb6", 0.45)
 horn_blue = outfit_mat("of_hornblue", "#7ec8f0", 0.5)
+HL, HR0, HR1 = 0.38, 0.026, 0.11                     # horn length, narrow and wide radius
+
+
+def build_horn(frame):
+    """One party horn on `frame`: mouthpiece at its middle, cone pointing along the frame's Z."""
+    out = []
+    bpy.ops.mesh.primitive_cylinder_add(vertices=24, radius=0.024, depth=0.1)
+    out.append(hat_part(made(), fluff, frame, (0, 0, 0.0)))                   # mouthpiece
+    bpy.ops.mesh.primitive_cone_add(vertices=48, radius1=HR0, radius2=HR1, depth=HL)
+    out.append(hat_part(made(), horn_pink, frame, (0, 0, 0.04 + HL / 2)))      # the cone
+    r_at = lambda z: HR0 + (HR1 - HR0) * (z / HL)
+    for z0, h in ((0.08, 0.04), (0.19, 0.045), (0.29, 0.05)):
+        bpy.ops.mesh.primitive_cone_add(vertices=48, radius1=r_at(z0) + 0.005, radius2=r_at(z0 + h) + 0.005,
+                                        depth=h)
+        out.append(hat_part(made(), gold_trim, frame, (0, 0, 0.04 + z0 + h / 2)))   # stripes
+    bpy.ops.mesh.primitive_torus_add(major_radius=HR1, minor_radius=0.014, major_segments=48, minor_segments=8)
+    out.append(hat_part(made(), gold_trim, frame, (0, 0, 0.04 + HL)))          # rim
+    for k in range(10):
+        a = 2 * math.pi * k / 10
+        tip = math.radians(38)
+        d = Vector((math.sin(tip) * math.cos(a), math.sin(tip) * math.sin(a), math.cos(tip)))
+        at = Vector((HR1 * math.cos(a), HR1 * math.sin(a), 0.04 + HL)) + d * 0.05
+        out.append(hat_part(item_box((0.016, 0.005, 0.1), 0.002),
+                            horn_blue if k % 2 else gold_trim, frame, tuple(at), (0, tip, a)))   # fringe
+    return out
+
+
+# the horn she can hold any day (Customize)
 HORN = local_empty("HornFrame", ARM[1], (HAND_AT.x, -0.02, HAND_AT.z), (math.radians(38), math.radians(30), 0))
 HORN.scale = (1.3, 1.3, 1.3)
-OUTFITS["horn"] = []
-bpy.ops.mesh.primitive_cylinder_add(vertices=24, radius=0.024, depth=0.1)
-OUTFITS["horn"].append(hat_part(made(), fluff, HORN, (0, 0, 0.0)))                 # mouthpiece
-HL, HR0, HR1 = 0.38, 0.026, 0.11                     # horn length, narrow and wide radius
-bpy.ops.mesh.primitive_cone_add(vertices=48, radius1=HR0, radius2=HR1, depth=HL)
-OUTFITS["horn"].append(hat_part(made(), horn_pink, HORN, (0, 0, 0.04 + HL / 2)))  # the cone
-r_at = lambda z: HR0 + (HR1 - HR0) * (z / HL)
-for z0, h in ((0.08, 0.04), (0.19, 0.045), (0.29, 0.05)):
-    bpy.ops.mesh.primitive_cone_add(vertices=48, radius1=r_at(z0) + 0.005, radius2=r_at(z0 + h) + 0.005,
-                                    depth=h)
-    OUTFITS["horn"].append(hat_part(made(), gold_trim, HORN, (0, 0, 0.04 + z0 + h / 2)))   # stripes
-bpy.ops.mesh.primitive_torus_add(major_radius=HR1, minor_radius=0.014, major_segments=48, minor_segments=8)
-OUTFITS["horn"].append(hat_part(made(), gold_trim, HORN, (0, 0, 0.04 + HL)))      # rim
-for k in range(10):
-    a = 2 * math.pi * k / 10
-    tip = math.radians(38)
-    d = Vector((math.sin(tip) * math.cos(a), math.sin(tip) * math.sin(a), math.cos(tip)))
-    at = Vector((HR1 * math.cos(a), HR1 * math.sin(a), 0.04 + HL)) + d * 0.05
-    OUTFITS["horn"].append(hat_part(item_box((0.016, 0.005, 0.1), 0.002),
-                                    horn_blue if k % 2 else gold_trim, HORN, tuple(at), (0, tip, a)))
+OUTFITS["horn"] = build_horn(HORN)
 
 
 
@@ -1827,6 +1841,19 @@ for col, (dx, dy) in zip(("#f7a8c8", "#8fdcc3", "#ffd970", "#8cc8f2"),
     pad.append(hat_part(made(), prop_mat("pad_btn" + col, col, 0.35), PAD,
                         (0.095 + dx, -0.02 + dy, 0.034)))                   # the four buttons (bottom)
 PROPS2["gamepad"] = pad
+
+# party horn for her special-occasion dance: rides on her head with the mouthpiece at her mouth,
+# pointing out to the right (up a bit, toward you), confetti popping out of the bell
+_d = Vector((0.8, -0.35, 0.45)).normalized()
+DHORN = empty("DanceHornFrame", on_visor(0.05, -0.38), HEAD)
+DHORN.rotation_euler = _d.to_track_quat("Z", "Y").to_euler()
+DHORN.scale = (1.1, 1.1, 1.1)
+PROPS2["partyhorn"] = build_horn(DHORN)
+CONFETTI = []
+for k, col in enumerate(("#ff7eb6", "#7ec8f0", "#f2c14e", "#b9a6e8") * 2):
+    CONFETTI.append(hat_part(item_box((0.04, 0.024, 0.004), 0.001), prop_mat("confetti%d" % k, col, 0.5),
+                             DHORN, (0, 0, 0.5)))
+PROPS2["confetti"] = CONFETTI
 
 # umbrella in her right hand: a half-dome canopy with ribs and a scalloped rim,
 # held out to her right so the pole isn't hidden behind her head
@@ -2630,7 +2657,7 @@ def set_cam(kind):
 
 
 def shoot(state, i):
-    if PREVIEW and i != 0 and state != "turn" and not (state == "dance" and i in (2, 6)):
+    if PREVIEW and i != 0 and state != "turn" and not (state == "partydance" and i in (2, 6)):
         return
     if CURRENT_OUTFIT is None:
         if not ALL and (ONLY or OUTFITS_MODE) and state not in ONLY:
@@ -2643,7 +2670,7 @@ def shoot(state, i):
             return                      # her hands are busy: the app shows her without it
         if ONLY and state not in ONLY:
             return
-        look = (("idle", "walk", "happy", "sitfloor", "sit", "held", "sing", "dance")
+        look = (("idle", "walk", "happy", "sitfloor", "sit", "held", "sing")
                 if CURRENT_OUTFIT in HAND_ITEMS else ("idle", "peekside", "peektop"))
         if PREVIEW and not (i == 0 and state in look):
             return
@@ -2968,23 +2995,35 @@ def render_states():
         tails(6 * w, 6 * w)
         shoot("sing", i)
 
-    # dance: a happy party dance for birthdays and holidays - hips sway, arms swap up and down,
-    # little hops from foot to foot, twin tails swinging
+    # partydance: her special-occasion dance (birthdays, holidays, midnight on New Year's) - not her
+    # singing sway: she toots a party horn with confetti popping out of it, pumps her other fist
+    # in the air and hops with a little side kick, left leg then right
     for i in range(F):
         reset()
         set_blush(True)
+        show2("partyhorn")
+        show2("confetti")
         w = wave(i, F)
-        hop = abs(wave(i, F))
-        ROOT.location.x = 0.05 * w
-        ROOT.location.z = 0.045 * hop
-        ROOT.rotation_euler = (0, math.radians(7 * w), 0)
-        tilt(HEAD, -6 * w)
-        arm_raise(-1, 75 + 55 * w)
-        arm_raise(1, 75 - 55 * w)
-        LEG[-1].location.z = 0.68 + 0.06 * max(0.0, -w)
-        LEG[1].location.z = 0.68 + 0.06 * max(0.0, w)
-        tails(-10 * w, -10 * w)
-        shoot("dance", i)
+        hop = abs(w)
+        ROOT.location.z = 0.08 * hop
+        ROOT.rotation_euler = (0, math.radians(-4 * w), 0)
+        tilt(HEAD, 4 * w)
+        arm_raise(-1, 100 + 50 * hop)                       # fist pump
+        kick = -1 if w >= 0 else 1                          # which leg kicks out
+        LEG[kick].rotation_euler = (0, math.radians(-kick * 28 * hop), 0)
+        LEG[kick].location.z = 0.68 + 0.04 * hop
+        tails(-14 * hop, 14 * hop)
+        for k, o in enumerate(CONFETTI):                    # a stream of confetti out of the bell
+            ph = ((i + k) % F) / F
+            ang = k * 2.4
+            r = 0.04 + 0.24 * ph
+            o.location = (r * math.cos(ang), r * math.sin(ang), 0.48 + 0.42 * ph)
+            o.rotation_euler = (ph * 6 + k, ph * 4 + 0.5 * k, k)
+        update()
+        # her right mitten holds the horn from underneath, wherever her head has tipped it
+        held = DHORN.matrix_world @ Vector((0, -0.05, 0.16))
+        aim_arm(1, ROOT.matrix_world.inverted() @ held)
+        shoot("partydance", i)
 
     # held: picked up by the head like a cat, everything goes limp and dangles
     for i in range(6):
