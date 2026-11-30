@@ -356,7 +356,7 @@ def made():
 
 
 OUTFITS = {k: [] for k in ("santa", "witch", "ears", "flower", "scarf", "party", "heart",
-                            "sunhat", "beret", "bunny", "glasses", "bow", "star")}
+                            "sunhat", "beret", "bunny", "glasses", "bow", "star", "tophat")}
 
 # witch hat: built as ONE hat (brim, crown, band share one frame), then set on her head
 def hat_part(o, mat, frame, loc, rot=(0, 0, 0)):
@@ -1345,7 +1345,7 @@ OUTFITS["star"].append(hat_part(star_mesh("StarClip", 0.2, 0.085, 0.06), yolk, S
 # ---- hand items (the D&D update): a dragon book for DMs and a little sword for players --------
 # These ride on her arm frames, so they follow her hand in every pose. Poses where her hands are
 # busy (typing, hugging, the camera...) aren't rendered with them: the app shows her without.
-HAND_ITEMS = ("book", "sword", "bottle")
+HAND_ITEMS = ("book", "sword", "bottle", "horn")
 HAND_BUSY = ("typing", "camera", "gaming", "cuddle_", "meditate", "stretch", "shy", "shiver",
              "scared", "umbrella", "peek", "sleep_")
 HAND_AT = Vector((0.32, 0, -0.44))      # her mitten, relative to the shoulder pivot (ARM_REST)
@@ -1517,6 +1517,81 @@ for k in range(24):
     heart.append((x * 0.0028, y * 0.0028))
 OUTFITS["bottle"].append(hat_part(flat_mesh("BottleHeart", heart, 0.006, bevel=0.3), bottle_heart, BOTTLE,
                                   (0, -0.086, 0.03)))                              # a little heart sticker
+
+
+# ---- New Year's: a mini glitter top hat and a party horn --------------------------------------
+def to_lin(hexcol):
+    h = hexcol.lstrip("#")
+    rgb = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    return [((c + 0.055) / 1.055) ** 2.4 if c > 0.04045 else c / 12.92 for c in rgb] + [1]
+
+
+def glitter_mat(name, base_hex, speck_hex, rough=0.35, scale=70.0):
+    """A color sprinkled with tiny shiny specks of another color."""
+    m = prop_mat(name, base_hex, rough)
+    nt = m.node_tree
+    b = nt.nodes.get("Principled BSDF")
+    vo = nt.nodes.new("ShaderNodeTexVoronoi")
+    vo.inputs["Scale"].default_value = scale
+    ramp = nt.nodes.new("ShaderNodeValToRGB")
+    ramp.color_ramp.interpolation = "CONSTANT"
+    ramp.color_ramp.elements[0].position = 0.0
+    ramp.color_ramp.elements[0].color = to_lin(speck_hex)
+    ramp.color_ramp.elements[1].position = 0.16
+    ramp.color_ramp.elements[1].color = to_lin(base_hex)
+    nt.links.new(vo.outputs["Distance"], ramp.inputs["Fac"])
+    nt.links.new(ramp.outputs["Color"], b.inputs["Base Color"])
+    return m
+
+
+# -- the top hat: midnight purple with gold glitter, a gold band and a gold star, sitting tilted on
+#    the top-right of her head (the party hat's spot)
+hat_glitter = glitter_mat("of_tophat", "#2b2350", "#f2c14e")
+TOPHAT = on_head((0.3, -0.1, 0.95), 0.56, "TopHatFrame")
+bpy.ops.mesh.primitive_cylinder_add(vertices=64, radius=0.25, depth=0.035)
+o = made()
+bv = o.modifiers.new("Soft", "BEVEL")
+bv.width = 0.014
+bv.segments = 3
+OUTFITS["tophat"].append(hat_part(o, hat_glitter, TOPHAT, (0, 0, 0.02)))           # the brim
+bpy.ops.mesh.primitive_cone_add(vertices=64, radius1=0.155, radius2=0.172, depth=0.3)
+o = made()
+bv = o.modifiers.new("Soft", "BEVEL")
+bv.width = 0.02
+bv.segments = 3
+OUTFITS["tophat"].append(hat_part(o, hat_glitter, TOPHAT, (0, 0, 0.18)))           # the tall crown
+bpy.ops.mesh.primitive_cone_add(vertices=64, radius1=0.164, radius2=0.167, depth=0.065)
+OUTFITS["tophat"].append(hat_part(made(), gold_trim, TOPHAT, (0, 0, 0.075)))       # gold band
+OUTFITS["tophat"].append(hat_part(star_mesh("TopHatStar", 0.06, 0.026, 0.02), yolk, TOPHAT,
+                                  (0, -0.166, 0.075), (math.radians(90), 0, 0)))  # a star on the band
+
+# -- the party horn: a pink cone with gold stripes, a gold rim and a fringe of blue and gold strips
+#    at the bell. Held by the mouthpiece in her right hand, pointing up and out, tipped toward you
+#    so it stays in front of her twin tails.
+horn_pink = outfit_mat("of_hornpink", "#ff7eb6", 0.45)
+horn_blue = outfit_mat("of_hornblue", "#7ec8f0", 0.5)
+HORN = local_empty("HornFrame", ARM[1], (HAND_AT.x, -0.02, HAND_AT.z), (math.radians(38), math.radians(30), 0))
+HORN.scale = (1.3, 1.3, 1.3)
+OUTFITS["horn"] = []
+bpy.ops.mesh.primitive_cylinder_add(vertices=24, radius=0.024, depth=0.1)
+OUTFITS["horn"].append(hat_part(made(), fluff, HORN, (0, 0, 0.0)))                 # mouthpiece
+HL, HR0, HR1 = 0.38, 0.026, 0.11                     # horn length, narrow and wide radius
+bpy.ops.mesh.primitive_cone_add(vertices=48, radius1=HR0, radius2=HR1, depth=HL)
+OUTFITS["horn"].append(hat_part(made(), horn_pink, HORN, (0, 0, 0.04 + HL / 2)))  # the cone
+r_at = lambda z: HR0 + (HR1 - HR0) * (z / HL)
+for z0, h in ((0.08, 0.04), (0.19, 0.045), (0.29, 0.05)):
+    bpy.ops.mesh.primitive_cone_add(vertices=48, radius1=r_at(z0) + 0.005, radius2=r_at(z0 + h) + 0.005,
+                                    depth=h)
+    OUTFITS["horn"].append(hat_part(made(), gold_trim, HORN, (0, 0, 0.04 + z0 + h / 2)))   # stripes
+bpy.ops.mesh.primitive_torus_add(major_radius=HR1, minor_radius=0.014, major_segments=48, minor_segments=8)
+OUTFITS["horn"].append(hat_part(made(), gold_trim, HORN, (0, 0, 0.04 + HL)))      # rim
+for k in range(10):
+    a = 2 * math.pi * k / 10
+    tip = math.radians(38)
+    d = Vector((math.sin(tip) * math.cos(a), math.sin(tip) * math.sin(a), math.cos(tip)))
+    at = Vector((HR1 * math.cos(a), HR1 * math.sin(a), 0.04 + HL)) + d * 0.05
+    OUTFITS["horn"].append(hat_part(item_box((0.016, 0.005, 0.1), 0.002),
+                                    horn_blue if k % 2 else gold_trim, HORN, tuple(at), (0, tip, a)))
 
 
 
@@ -2555,7 +2630,7 @@ def set_cam(kind):
 
 
 def shoot(state, i):
-    if PREVIEW and i != 0 and state != "turn":
+    if PREVIEW and i != 0 and state != "turn" and not (state == "dance" and i in (2, 6)):
         return
     if CURRENT_OUTFIT is None:
         if not ALL and (ONLY or OUTFITS_MODE) and state not in ONLY:
@@ -2568,7 +2643,7 @@ def shoot(state, i):
             return                      # her hands are busy: the app shows her without it
         if ONLY and state not in ONLY:
             return
-        look = (("idle", "walk", "happy", "sitfloor", "sit", "held", "sing")
+        look = (("idle", "walk", "happy", "sitfloor", "sit", "held", "sing", "dance")
                 if CURRENT_OUTFIT in HAND_ITEMS else ("idle", "peekside", "peektop"))
         if PREVIEW and not (i == 0 and state in look):
             return
@@ -2883,7 +2958,7 @@ def render_states():
         set_blush(True)
         for o in HEADPHONES:
             o.hide_render = (CURRENT_OUTFIT or "").split("-")[0] in ("santa", "witch", "ears", "party",
-                                                                           "sunhat", "beret", "bunny")
+                                                                           "sunhat", "beret", "bunny", "tophat")
         w = wave(i, F)
         ROOT.rotation_euler = (0, math.radians(5 * w), 0)
         tilt(HEAD, 8 * w)
@@ -2892,6 +2967,24 @@ def render_states():
         arm_raise(1, 20 - 15 * w)
         tails(6 * w, 6 * w)
         shoot("sing", i)
+
+    # dance: a happy party dance for birthdays and holidays - hips sway, arms swap up and down,
+    # little hops from foot to foot, twin tails swinging
+    for i in range(F):
+        reset()
+        set_blush(True)
+        w = wave(i, F)
+        hop = abs(wave(i, F))
+        ROOT.location.x = 0.05 * w
+        ROOT.location.z = 0.045 * hop
+        ROOT.rotation_euler = (0, math.radians(7 * w), 0)
+        tilt(HEAD, -6 * w)
+        arm_raise(-1, 75 + 55 * w)
+        arm_raise(1, 75 - 55 * w)
+        LEG[-1].location.z = 0.68 + 0.06 * max(0.0, -w)
+        LEG[1].location.z = 0.68 + 0.06 * max(0.0, w)
+        tails(-10 * w, -10 * w)
+        shoot("dance", i)
 
     # held: picked up by the head like a cat, everything goes limp and dangles
     for i in range(6):
