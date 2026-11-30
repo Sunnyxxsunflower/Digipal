@@ -1345,7 +1345,7 @@ OUTFITS["star"].append(hat_part(star_mesh("StarClip", 0.2, 0.085, 0.06), yolk, S
 # ---- hand items (the D&D update): a dragon book for DMs and a little sword for players --------
 # These ride on her arm frames, so they follow her hand in every pose. Poses where her hands are
 # busy (typing, hugging, the camera...) aren't rendered with them: the app shows her without.
-HAND_ITEMS = ("book", "sword")
+HAND_ITEMS = ("book", "sword", "bottle")
 HAND_BUSY = ("typing", "camera", "gaming", "cuddle_", "meditate", "stretch", "shy", "shiver",
              "scared", "umbrella", "peek", "sleep_")
 HAND_AT = Vector((0.32, 0, -0.44))      # her mitten, relative to the shoulder pivot (ARM_REST)
@@ -1479,6 +1479,45 @@ OUTFITS["sword"].append(hat_part(flat_mesh("SwordBlade", blade, 0.022, bevel=0.4
 fuller = [(-0.011, 0.0), (0.011, 0.0), (0.011, 0.36), (0.0, 0.39), (-0.011, 0.36)]
 OUTFITS["sword"].append(hat_part(flat_mesh("SwordFuller", fuller, 0.004, bevel=0), fuller_m, SWORD,
                                  (0, -0.012, 0.15)))
+
+# -- the water bottle (a reward: hit your water goal 7 days in a row). Same hand as the sword, held
+#    by the middle, leaning toward you a little so it stays in front of her twin tails.
+bottle_water = outfit_mat("of_water", "#5fb7d9", 0.25)
+bottle_glass = outfit_mat("of_bottleglass", "#d4f1f8", 0.2)
+bottle_cap = outfit_mat("of_bottlecap", "#b9a6e8", 0.5)
+bottle_heart = outfit_mat("of_bottleheart", "#ff7eb6", 0.4)
+BOTTLE = local_empty("BottleFrame", ARM[1], (HAND_AT.x, -0.02, HAND_AT.z), (math.radians(22), math.radians(14), 0))
+BOTTLE.scale = (1.4, 1.4, 1.4)
+OUTFITS["bottle"] = []
+bpy.ops.mesh.primitive_cylinder_add(vertices=32, radius=0.085, depth=0.2)
+o = made()
+bv = o.modifiers.new("Soft", "BEVEL")
+bv.width = 0.03
+bv.segments = 4
+OUTFITS["bottle"].append(hat_part(o, bottle_water, BOTTLE, (0, 0, 0.0)))          # the water (lower half)
+bpy.ops.mesh.primitive_cylinder_add(vertices=32, radius=0.083, depth=0.14)
+o = made()
+bv = o.modifiers.new("Soft", "BEVEL")
+bv.width = 0.03
+bv.segments = 4
+OUTFITS["bottle"].append(hat_part(o, bottle_glass, BOTTLE, (0, 0, 0.16)))         # the empty top part
+bpy.ops.mesh.primitive_cylinder_add(vertices=32, radius=0.068, depth=0.07)
+o = made()
+bv = o.modifiers.new("Soft", "BEVEL")
+bv.width = 0.02
+bv.segments = 3
+OUTFITS["bottle"].append(hat_part(o, bottle_cap, BOTTLE, (0, 0, 0.265)))          # the cap
+bpy.ops.mesh.primitive_torus_add(major_radius=0.045, minor_radius=0.012, major_segments=24, minor_segments=8)
+OUTFITS["bottle"].append(hat_part(made(), bottle_cap, BOTTLE, (0, 0, 0.325), (math.radians(90), 0, 0)))  # loop
+heart = []
+for k in range(24):
+    a = 2 * math.pi * k / 24
+    x = 16 * math.sin(a) ** 3
+    y = 13 * math.cos(a) - 5 * math.cos(2 * a) - 2 * math.cos(3 * a) - math.cos(4 * a)
+    heart.append((x * 0.0028, y * 0.0028))
+OUTFITS["bottle"].append(hat_part(flat_mesh("BottleHeart", heart, 0.006, bevel=0.3), bottle_heart, BOTTLE,
+                                  (0, -0.086, 0.03)))                              # a little heart sticker
+
 
 
 # mittens that grip a window's edge while she peeks (not attached to her arms:
@@ -1662,6 +1701,24 @@ z.append(obj_part(o, zafu_top, None))
 bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=8, radius=0.04, location=(0, -0.58, 0.2))
 z.append(obj_part(made(), zafu_btn, None))           # the little button peeking out in front
 PROPS2["zafu"] = z
+
+# floating meditation (a reward: meditate 7 days in a row): a soft glowing ring under her and a few
+# little sparkles around her while she hovers above the zafu
+glow_m = prop_mat("float_glow", "#ffe9a8", glow=(1.0, 0.92, 0.62, 1))
+spark_m = prop_mat("float_spark", "#fff6cc", glow=(1.0, 0.96, 0.78, 1))
+fg = []
+bpy.ops.mesh.primitive_torus_add(major_radius=0.42, minor_radius=0.018, major_segments=64, minor_segments=8,
+                                 location=(0, 0.06, 0.47))
+o = made()
+o.scale = (1, 1, 0.6)
+fg.append(obj_part(o, glow_m, None))
+SPARKS = []
+for k in range(4):
+    o = star_mesh("FloatSpark%d" % k, 0.05, 0.02, 0.01)
+    o.rotation_euler = (math.radians(90), 0, 0)
+    fg.append(obj_part(o, spark_m, None, smooth=False))
+    SPARKS.append(o)
+PROPS2["floatglow"] = fg
 
 # a game controller for video game mode: lilac, with a d-pad, two sticks and four pastel buttons.
 # It's built on its own little frame (PAD) so each frame of her playing can wiggle it a bit.
@@ -2471,11 +2528,8 @@ HAIR = "hair" in ARGS                  # also make a recolorable hair layer for 
 # frames are always rendered without a skirt now, plus separate skirt/shorts layers the app puts
 # on top (so you can swap them). Add "baked" to get the old all-in-one frames instead.
 SPLIT_BOTTOMS = "baked" not in ARGS
-ONLY = [a for a in ARGS if a not in ("outfits", "preview", "all", "hair", "bottoms", "baked",
-                                     "santa", "witch", "ears", "flower", "scarf", "party", "heart",
-                                     "sunhat", "beret", "bunny", "glasses", "bow", "star",
-                                     "book", "sword")
-        and a not in HAIRSTYLES]
+ONLY = [a for a in ARGS if a not in ("outfits", "preview", "all", "hair", "bottoms", "baked")
+        and a not in OUTFITS and a not in HAIRSTYLES]
 # hair styles are rendered as separate layers too (pick some by name, otherwise all of them)
 LAYERED_HAIR = "baked" not in ARGS
 STYLE_PICK = [a for a in ARGS if a in HAIRSTYLES] or list(HAIRSTYLES)
@@ -2910,6 +2964,29 @@ def render_states():
         tilt(HEAD, 1.5 * w)
         tails(1.5 * w, 1.5 * w)
         shoot("meditate", i)
+
+    # meditatefloat: the same calm pose, hovering above her zafu and gently bobbing, with a glowing
+    # ring under her and little sparkles drifting around her
+    for i in range(8):
+        reset()
+        w = wave(i, 8)
+        show2("zafu")
+        show2("floatglow")
+        set_eyes("sleepy")
+        ROOT.location = (0, 0, -0.30 + 0.20 + 0.035 * w)   # up off the cushion, bobbing
+        for s in (-1, 1):
+            for o in LEG[s].children_recursive:
+                if not o.hide_render:
+                    o.hide_render = True
+                    PEEK_HIDDEN.append(o)
+        aim_arm(1, (0.19, -0.36, 0.64 + 0.01 * w))
+        aim_arm(-1, (-0.19, -0.36, 0.64 + 0.01 * w))
+        tilt(HEAD, 1.5 * w)
+        tails(2.5 * w, 2.5 * w)
+        for k, o in enumerate(SPARKS):                  # sparkles circling slowly around her
+            a = 2 * math.pi * (k / 4 + i / 32)
+            o.location = (0.62 * math.cos(a), -0.3, 0.75 + 0.45 * (k % 2) + 0.06 * math.sin(a * 2))
+        shoot("meditatefloat", i)
 
     # gaming: sitting on the floor in her corner, holding her controller up in front of her and
     # mashing buttons: the controller wiggles, her head bobs along, a little kick now and then
