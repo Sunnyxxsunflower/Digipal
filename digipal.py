@@ -154,7 +154,37 @@ ACHIEVEMENTS = [
     ("party", "Party Member", "Have your first game night with Digi", None),
     ("adventurer", "Seasoned Adventurer", "Have 10 game nights with Digi", None),
     ("heart", "Heart Keeper", "Check in with your mood on 7 days", None),
+    # seasonal: moments you share with Digi (miss one and it comes back next year)
+    ("spring", "Spring Sprout", "Be with Digi in the first week of spring \U0001F338", None),
+    ("summer", "Summer Sunbeam", "Be with Digi in the first week of summer \u2600\ufe0f", None),
+    ("autumn", "Autumn Leaf", "Be with Digi in the first week of fall \U0001F342", None),
+    ("winter", "Winter Star", "Be with Digi in the first week of winter \u2744\ufe0f", None),
+    ("seasons", "Four Seasons", "Earn all four season achievements", None),
+    ("snow", "Snow Buddy", "Watch real snow fall where you live, with Digi (needs your city in Customize \u2192 Me)", None),
+    ("digi_bday", "Birthday Buddy", "Celebrate Digi's birthday with her (November 14) \U0001F382", None),
+    ("newyear", "New Year Sparkler", "Ring in the New Year with Digi at midnight \U0001F386", None),
 ]
+SEASON_IDS = ("spring", "summer", "autumn", "winter")
+# the first week of each season starts here (top half of the world; flipped in the bottom half)
+SEASON_STARTS = {"spring": (3, 20), "summer": (6, 21), "autumn": (9, 22), "winter": (12, 21)}
+SEASON_FLIP = {"spring": "autumn", "summer": "winter", "autumn": "spring", "winter": "summer"}
+
+
+def season_start(kind, lat=None):
+    """(month, day) the first week of this season starts, where you live."""
+    if lat is not None and lat < 0:
+        return SEASON_STARTS[SEASON_FLIP[kind]]
+    return SEASON_STARTS[kind]
+
+
+def season_week(d, lat=None):
+    """Which season's first week this day is in, or None."""
+    for kind in SEASON_IDS:
+        m, day = season_start(kind, lat)
+        start = date(d.year, m, day)
+        if start <= d < start + timedelta(days=7):
+            return kind
+    return None
 ACH = {a[0]: a for a in ACHIEVEMENTS}
 REWARD_NAMES = {"bottle": "a water bottle \U0001F4A7 (it's in your outfits now!)",
                 "float": "floating meditation \u2728 (I can hover over my zafu now!)"}
@@ -3744,6 +3774,7 @@ class CustomizeDialog(QDialog):
         earned = [a for a in ACHIEVEMENTS if a[0] in pet.achievements]
         self.ach_count.setText(f"{len(earned)} of {len(ACHIEVEMENTS)} earned")
         for aid, title, how, reward in ACHIEVEMENTS:
+            how = pet.ach_how(aid)
             gift = {"bottle": "  \U0001F381 water bottle", "float": "  \U0001F381 floating meditation"}.get(reward, "")
             if aid in pet.achievements:
                 when = date.fromisoformat(pet.achievements[aid]).strftime("%b %d").replace(" 0", " ")
@@ -5202,6 +5233,7 @@ class Pet(QWidget):
         self.trivia_played = []           # trivia categories you've finished a round in
         self.trivia_perfect = False
         self.ach_queue = []               # unlocked, waiting for her to celebrate
+        self.seen = {}                    # seasonal moments with Digi: what -> the first day
         self.countdowns = []              # your own: [{"name", "date", "time", "yearly", "tag"}]
         self.cd_said = {}                 # countdown: the day she last told you how long is left
         self.cd_done = {}                 # countdown: the moment she last celebrated
@@ -6793,12 +6825,50 @@ class Pet(QWidget):
             return min(self.dnd_sessions, 10), 10
         if aid == "heart":
             return min(len(self.mood_log), 7), 7
+        if aid == "seasons":
+            return sum(1 for k in SEASON_IDS if k in self.achievements or k in self.seen), 4
+        if aid in self.seen:
+            return 1, 1
         return 0, 1
+
+    def lat(self):
+        return self.place["lat"] if isinstance(self.place, dict) else None
+
+    def ach_how(self, aid):
+        """How to earn it, with the dates for the seasonal ones (they depend on where you live)."""
+        how = ACH[aid][2]
+        if aid in SEASON_IDS:
+            m, d = season_start(aid, self.lat())
+            end = date(2001, m, d) + timedelta(days=6)
+            how += f" ({MONTHS[m - 1][:3]} {d}\u2013{end.day})" if end.month == m else \
+                f" ({MONTHS[m - 1][:3]} {d}\u2013{MONTHS[end.month - 1][:3]} {end.day})"
+        return how
+
+    def note_moments(self):
+        """Seasonal moments you're sharing with Digi right now (checked every 5 seconds)."""
+        now = datetime.now()
+        today = now.date()
+        got = []
+        kind = season_week(today, self.lat())
+        if kind:
+            got.append(kind)
+        if self.snow:
+            got.append("snow")
+        if self.is_digi_birthday(today):
+            got.append("digi_bday")
+        if now.month == 1 and now.day == 1 and now.hour == 0 and now.minute < 10:
+            got.append("newyear")                 # right around midnight
+        new = [k for k in got if k not in self.seen]
+        for k in new:
+            self.seen[k] = today.isoformat()
+        if new:
+            self.save_custom()
 
     def has_reward(self, reward):
         return any(ACH[a][3] == reward for a in self.achievements)
 
     def check_achievements(self):
+        self.note_moments()
         new = []
         for aid, title, how, reward in ACHIEVEMENTS:
             if aid in self.achievements:
@@ -6820,6 +6890,7 @@ class Pet(QWidget):
             return
         aid = self.ach_queue.pop(0)
         _, title, how, reward = ACH[aid]
+        how = how.split(" (needs")[0]             # (the hint is for the list, not for her to say)
         line = f"\U0001F3C6 Achievement unlocked: {title}! ({how})"
         if reward:
             line += f" You earned {REWARD_NAMES[reward]}"
@@ -8818,6 +8889,7 @@ class Pet(QWidget):
                            "water_days": self.water_days[-400:], "dnd_sessions": self.dnd_sessions,
                            "trivia_played": self.trivia_played, "trivia_perfect": self.trivia_perfect,
                            "countdowns": self.countdowns, "cd_said": self.cd_said, "cd_done": self.cd_done,
+                           "seen": self.seen,
                            "newyear_on": self.newyear_on, "party_sound": self.party_sound}, f)
         except Exception:
             pass
@@ -8856,6 +8928,8 @@ class Pet(QWidget):
             self.trivia_played = [x for x in d["trivia_played"] if x in TRIVIA_NAMES]
         if isinstance(d.get("trivia_perfect"), bool):
             self.trivia_perfect = d["trivia_perfect"]
+        if isinstance(d.get("seen"), dict):
+            self.seen = {str(k)[:20]: str(v)[:10] for k, v in d["seen"].items() if k in ACH}
         if isinstance(d.get("countdowns"), list):
             self.countdowns = [c for c in (clean_countdown(x) for x in d["countdowns"]
                                            if isinstance(x, dict)) if c][:40]
