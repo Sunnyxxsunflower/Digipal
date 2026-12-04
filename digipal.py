@@ -410,6 +410,103 @@ class SeasonOverlay(QWidget):
             p.end()
 
 
+FIREWORK_COLORS = ["#ff7eb6", "#7ec8f0", "#f2c14e", "#b9a6e8", "#8fdcc3", "#ff9f6b", "#ffffff"]
+
+
+class FireworksOverlay(QWidget):
+    """New Year's fireworks over the whole screen. Like the weather layer: see-through, and every
+    click goes straight through to your windows."""
+
+    def __init__(self):
+        super().__init__(None)
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | TOOL_FLAG
+                            | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.rockets = []                # [x, y, top_y, color]
+        self.sparks = []                 # [x, y, vx, vy, life, max_life, color]
+        self.until = 0
+        self.t = 0
+        self.mac_done = False
+
+    def place(self, geom):
+        if self.geometry() != geom:
+            self.setGeometry(geom)
+
+    def busy(self):
+        return time.time() < self.until or self.rockets or self.sparks
+
+    def step(self):
+        self.t += 1
+        old = self.dirty()
+        w, h = self.width(), self.height()
+        if time.time() < self.until and (self.t % 16 == 1 or random.random() < 0.025):
+            self.rockets.append([w * random.uniform(0.12, 0.88), h + 10, h * random.uniform(0.14, 0.45),
+                                 random.choice(FIREWORK_COLORS[:-1])])
+        for r in self.rockets:
+            r[1] -= max(9.0, h / 45.0)
+        for r in [r for r in self.rockets if r[1] <= r[2]]:          # boom!
+            self.rockets.remove(r)
+            n = random.randint(36, 52)
+            speed = random.uniform(3.2, 5.0)
+            for k in range(n):
+                a = 2 * math.pi * k / n + random.uniform(-0.05, 0.05)
+                v = speed * random.uniform(0.75, 1.0)
+                life = random.randint(38, 58)
+                col = r[3] if random.random() < 0.85 else "#ffffff"
+                self.sparks.append([r[0], r[1], v * math.cos(a), v * math.sin(a), life, life, col])
+        for sp in self.sparks:
+            sp[0] += sp[2]
+            sp[1] += sp[3]
+            sp[2] *= 0.97
+            sp[3] = sp[3] * 0.97 + 0.07                                  # a little gravity
+            sp[4] -= 1
+        self.sparks = [sp for sp in self.sparks if sp[4] > 0]
+        self.update(old.united(self.dirty()))
+
+    def dirty(self):
+        reg = QRegion()
+        for r in self.rockets:
+            reg = reg.united(QRegion(int(r[0]) - 5, int(r[1]) - 5, 10, 40))
+        for sp in self.sparks:
+            reg = reg.united(QRegion(int(sp[0] - abs(sp[2]) * 4) - 5, int(sp[1] - abs(sp[3]) * 4) - 5,
+                                     int(abs(sp[2]) * 8) + 10, int(abs(sp[3]) * 8) + 10))
+        return reg
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if not self.mac_done:
+            self.mac_done = True
+            QTimer.singleShot(50, lambda: mac_overlay_setup(self))
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        try:
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setCompositionMode(QPainter.CompositionMode_Source)
+            p.fillRect(event.rect(), Qt.transparent)
+            p.setCompositionMode(QPainter.CompositionMode_SourceOver)
+            for x, y, _, col in self.rockets:
+                p.setPen(QPen(QColor(255, 236, 190, 150), 2))
+                p.drawLine(QPointF(x, y), QPointF(x, y + 26))
+                p.setPen(Qt.NoPen)
+                p.setBrush(QBrush(QColor(col)))
+                p.drawEllipse(QPointF(x, y), 3, 3)
+            for x, y, vx, vy, life, top, col in self.sparks:
+                k = life / top
+                c = QColor(col)
+                c.setAlpha(int(70 * k))
+                p.setPen(QPen(c, 2))
+                p.drawLine(QPointF(x, y), QPointF(x - vx * 3, y - vy * 3))           # little tail
+                c.setAlpha(int(255 * min(1.0, k * 1.6)))
+                p.setPen(Qt.NoPen)
+                p.setBrush(QBrush(c))
+                p.drawEllipse(QPointF(x, y), 2.4, 2.4)
+        finally:
+            p.end()
+
+
 # can she see where other windows are (to sit on them / peek around them)?
 HAS_WINLIST = HAS_QUARTZ or (HELPER and W is not None)
 
@@ -445,10 +542,11 @@ POMODORO_FOCUS = 25
 POMODORO_BREAK = 5
 
 # ---- COUNTDOWNS: she mentions these now and then ("12 days until ...") ----
-# Format: ("YYYY-MM-DD", "what it is"). Add your own dates!
+# Format: ("MM-DD", "what it is") comes back every year, ("YYYY-MM-DD", "what it is") happens once.
+# (You can also add your own in Customize -> Lists -> Countdowns.)
 COUNTDOWNS = [
-    ("2026-12-25", "Christmas"),
-    ("2027-01-01", "New Year's"),
+    ("12-25", "Christmas"),
+    ("01-01", "New Year's"),
 ]
 DND_DAYS = []   # your D&D / game nights (set them in Customize -> Personal settings)
 
@@ -737,7 +835,8 @@ IDLE_LINES = ["...", "Keep going!", "I'm here!", "Snack time?", "Stretch your sh
 SING_LINES = ["la la la~", "lalala~", "la la~ la la~", "~la la la~", "lala~"]
 
 ACC_MODES = ["auto", "santa", "witch", "party", "heart", "ears", "flower", "scarf",
-             "sunhat", "beret", "bunny", "glasses", "bow", "star", "book", "sword", "bottle", "none"]
+             "sunhat", "beret", "bunny", "glasses", "bow", "star", "book", "sword", "bottle",
+             "tophat", "horn", "none"]
 ACC_NAMES = {"auto": "Outfit: seasonal", "santa": "Santa hat!", "witch": "Witch hat! \U0001F383",
              "party": "Party hat! \U0001F389", "heart": "Heart clip! \u2665",
              "ears": "Cat ears! Nya~", "flower": "A little flower!", "scarf": "Cozy scarf!",
@@ -745,21 +844,23 @@ ACC_NAMES = {"auto": "Outfit: seasonal", "santa": "Santa hat!", "witch": "Witch 
              "glasses": "Ooh, smart glasses!", "bow": "A big bow! \U0001F380", "star": "A little star! \u2B50",
              "book": "My dragon book! \U0001F409", "sword": "En garde! \u2694\ufe0f",
              "bottle": "Stay hydrated! \U0001F4A7",
+             "tophat": "A fancy top hat! \U0001F3A9", "horn": "Toot toot! \U0001F389",
              "none": "No outfit"}
 # drawn outfits are pinned to her head in every picture; these are the poses where a flat
 # drawing can sit right at all (not lying down asleep, not peeking around a window)
 ACC_DROP_OK = {"idle", "blink", "happy", "walk", "sing", "surprised", "sitfloor", "typing", "cuddle_teddy",
                "cuddle_ball", "meditate", "meditatefloat", "sit", "shy", "scared", "shiver", "camera",
-               "gaming"}
+               "gaming", "partydance"}
 ACC_MENU = [("auto", "Seasonal (changes by month)"), ("santa", "Santa hat"),
             ("witch", "Witch hat"), ("party", "Party hat"), ("heart", "Heart clip"),
             ("ears", "Cat ears"), ("flower", "Flower"),
             ("scarf", "Scarf"), ("sunhat", "Sun hat"), ("beret", "Beret"), ("bunny", "Bunny ears"),
             ("glasses", "Glasses"), ("bow", "Big bow"), ("star", "Star clip"),
-            ("book", "Dragon book"), ("sword", "Sword"), ("bottle", "Water bottle"), ("none", "Nothing")]
+            ("book", "Dragon book"), ("sword", "Sword"), ("bottle", "Water bottle"),
+            ("tophat", "Top hat"), ("horn", "Party horn"), ("none", "Nothing")]
 # things she holds in her hand instead of wearing on her head: hidden while her hands are busy
-HAND_ACCS = ("book", "sword", "bottle")
-HAND_BUSY = ("typing", "camera", "gaming", "cuddle_", "meditate", "stretch", "shy", "shiver",
+HAND_ACCS = ("book", "sword", "bottle", "horn")
+HAND_BUSY = ("typing", "camera", "gaming", "cuddle_", "meditate", "stretch", "shy", "shiver", "partydance",
              "scared", "umbrella", "peek", "sleep_")
 
 SPEED = 2.0
@@ -978,6 +1079,91 @@ def clean_birthday(b):
         return out
     except Exception:
         return None
+
+
+# ---- countdowns: the holidays in COUNTDOWNS plus your own (Customize -> Lists -> Countdowns) ----
+CD_HEADS_UP = 7                 # once a day for the last this many days, she tells you how long is left
+CD_KEEP_DAYS = 7                # a one-time countdown leaves your list this long after it's happened
+DANCE_LINES = ["Party time!! \U0001F389", "Dance with me~ \U0001F483", "Toot toot! \U0001F389",
+               "Woo-hoo!! \u2728", "It's a special day, so I'm dancing! \U0001F38A"]
+
+
+def cd_key(c):
+    return ("b:" if c.get("builtin") else "u:") + c["name"] + "|" + c["date"][5:]
+
+
+def cd_when(c, year):
+    """When a countdown falls in a given year (a datetime). Feb 29 -> Feb 28 in other years."""
+    m, d = int(c["date"][5:7]), int(c["date"][8:10])
+    hh, mm = (int(x) for x in (c.get("time") or "00:00").split(":"))
+    try:
+        day = date(year, m, d)
+    except ValueError:
+        day = date(year, m, 28)
+    return datetime(day.year, day.month, day.day, hh, mm)
+
+
+def cd_target(c, now):
+    """The moment to count down to. A yearly one stays on this year's date until that day is over."""
+    if c.get("yearly"):
+        t = cd_when(c, now.year)
+        return t if t.date() >= now.date() else cd_when(c, now.year + 1)
+    return cd_when(c, int(c["date"][:4]))
+
+
+def fmt_left(secs):
+    """3d 4h / 5h 02m / 12:34"""
+    secs = max(0, int(math.ceil(secs)))
+    d, r = divmod(secs, 86400)
+    h, r = divmod(r, 3600)
+    m, sec = divmod(r, 60)
+    if d:
+        return f"{d}d {h}h"
+    if h:
+        return f"{h}h {m:02d}m"
+    return f"{m}:{sec:02d}"
+
+
+def clean_countdown(c):
+    """A countdown dict from settings, or None if it's broken."""
+    try:
+        name = str(c.get("name", "")).strip()[:40]
+        ds = str(c.get("date", ""))
+        datetime.strptime(ds, "%Y-%m-%d")
+        tm = str(c.get("time") or "00:00")
+        if not re.fullmatch(r"\d\d:\d\d", tm) or int(tm[:2]) > 23 or int(tm[3:]) > 59:
+            tm = "00:00"
+        if not name:
+            return None
+        return {"name": name, "date": ds, "time": tm, "yearly": bool(c.get("yearly")),
+                "tag": bool(c.get("tag"))}
+    except Exception:
+        return None
+
+
+def holiday_countdowns():
+    """COUNTDOWNS as countdown items."""
+    out = []
+    for ds, label in COUNTDOWNS:
+        if re.fullmatch(r"\d\d-\d\d", ds):
+            out.append({"name": label, "date": "2000-" + ds, "time": "00:00", "yearly": True, "builtin": True})
+        elif re.fullmatch(r"\d{4}-\d\d-\d\d", ds):
+            out.append({"name": label, "date": ds, "time": "00:00", "yearly": False, "builtin": True})
+    return out
+
+
+def countdown_label(c, now):
+    t = cd_target(c, now)
+    n = (t.date() - now.date()).days
+    when = f"{MONTHS[t.month - 1][:3]} {t.day}" + ("" if c.get("yearly") else f", {t.year}")
+    if (c.get("time") or "00:00") != "00:00":
+        when += " at " + t.strftime("%I:%M %p").lstrip("0")
+    if t <= now:
+        left = "today! \U0001F389" if n == 0 else "it happened! \U0001F389"
+    else:
+        left = "today!" if n == 0 else ("tomorrow" if n == 1 else f"in {n} days")
+    return (f"{c['name']} - {when}   ({left})" + ("  \U0001F501" if c.get("yearly") else "")
+            + ("  \U0001F4CC" if c.get("tag") else ""))
 
 
 # Optional file next to Digi's code with someone's own starting setup (name, city, schedule).
@@ -2410,6 +2596,25 @@ class CustomizeDialog(QDialog):
         col.addLayout(self.small_buttons([("Add", self.bday_add), ("Change", self.bday_edit),
                                           ("Delete", self.bday_delete)]))
 
+        # countdowns
+        col.addWidget(self.heading("Countdowns \u23F3"))
+        self.cd_list = self.list_box(3)
+        self.cd_list.itemDoubleClicked.connect(lambda *_: self.cd_edit())
+        col.addWidget(self.cd_list)
+        col.addLayout(self.small_buttons([("Add", self.cd_add), ("Change", self.cd_edit),
+                                          ("Delete", self.cd_delete)]))
+        tip = QLabel("\U0001F4CC = the live countdown shows under Digi.  \U0001F501 = every year.")
+        tip.setWordWrap(True)
+        tip.setStyleSheet("color: #6b5f93; font-size: 11px;")
+        col.addWidget(tip)
+        self.ny_check, r = self.wrap_check("New Year's Eve: a live countdown under Digi and fireworks "
+                                           "at midnight \U0001F386")
+        self.ny_check.toggled.connect(lambda v: self.cd_flag("newyear_on", v))
+        col.addLayout(r)
+        self.party_check, r = self.wrap_check("A little party sound when a countdown hits zero")
+        self.party_check.toggled.connect(lambda v: self.cd_flag("party_sound", v))
+        col.addLayout(r)
+
         # cycle tracker: hidden unless it's switched on (the switch is the small box at the bottom)
         self.cycle_box = QWidget()
         cl = QVBoxLayout(self.cycle_box)
@@ -2517,6 +2722,19 @@ class CustomizeDialog(QDialog):
             n = days_until_birthday(b["month"], b["day"])
             when = "today!" if n == 0 else ("tomorrow" if n == 1 else f"in {n} days")
             self.bday_list.addItem(QListWidgetItem(f"{birthday_label(b)}   ({when})"))
+        now = datetime.now()
+        pet.countdowns.sort(key=lambda c: cd_target(c, now))
+        self.cd_list.clear()
+        for c in pet.countdowns:
+            self.cd_list.addItem(QListWidgetItem(countdown_label(c, now)))
+        if not pet.countdowns:
+            it = QListWidgetItem("(a trip, a concert, a big day... add one!)")
+            it.setFlags(Qt.NoItemFlags)
+            self.cd_list.addItem(it)
+        for box, val in ((self.ny_check, pet.newyear_on), (self.party_check, pet.party_sound)):
+            box.blockSignals(True)
+            box.setChecked(bool(val))
+            box.blockSignals(False)
         c = pet.cycle
         self.cycle_on.blockSignals(True)
         self.cycle_on.setChecked(bool(c.get("enabled")))
@@ -2680,6 +2898,44 @@ class CustomizeDialog(QDialog):
             del self.pet.birthdays[i]
             self.pet.save_custom()
             self.refresh_lists()
+
+    def cd_add(self):
+        dlg = CountdownEdit(self)
+        if dlg.exec():
+            c = dlg.result_item()
+            self.pet.countdowns.append(c)
+            self.pet.save_custom()
+            self.pet.check_countdowns()
+            self.pet.say(f"Counting down to {c['name']}! \u23F3", 3000)
+            self.refresh_lists()
+
+    def cd_edit(self):
+        i = self.cd_list.currentRow()
+        if not 0 <= i < len(self.pet.countdowns):
+            return
+        dlg = CountdownEdit(self, self.pet.countdowns[i])
+        if dlg.exec():
+            self.pet.countdowns[i] = dlg.result_item()
+            self.pet.save_custom()
+            self.pet.check_countdowns()
+            self.refresh_lists()
+
+    def cd_delete(self):
+        i = self.cd_list.currentRow()
+        if not 0 <= i < len(self.pet.countdowns):
+            return
+        c = self.pet.countdowns[i]
+        if QMessageBox.question(self, "Delete countdown",
+                                "Delete this countdown?\n\n" + c["name"]) == QMessageBox.Yes:
+            del self.pet.countdowns[i]
+            self.pet.save_custom()
+            self.pet.check_countdowns()
+            self.refresh_lists()
+
+    def cd_flag(self, key, value):
+        setattr(self.pet, key, bool(value))
+        self.pet.save_custom()
+        self.pet.check_countdowns()
 
     def cycle_toggle(self, on):
         self.pet.cycle["enabled"] = bool(on)
@@ -4149,6 +4405,97 @@ class BirthdayEdit(QDialog):
                 "month": self.month.currentIndex() + 1, "day": self.day.value()}
 
 
+class CountdownEdit(QDialog):
+    """Add or change one countdown."""
+
+    def __init__(self, parent, item=None):
+        super().__init__(parent)
+        self.setWindowTitle("Countdown")
+        self.setWindowFlags(self.windowFlags() | Qt.WindowStaysOnTopHint)
+        today = date.today()
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel("What are you counting down to?"))
+        self.name = QLineEdit()
+        self.name.setPlaceholderText("Trip to Japan, a concert, graduation...")
+        self.name.setMaxLength(40)
+        lay.addWidget(self.name)
+        lay.addWidget(QLabel("When?"))
+        row = QHBoxLayout()
+        self.month = QComboBox()
+        self.month.addItems(MONTHS)
+        self.day = QSpinBox()
+        self.day.setRange(1, 31)
+        self.year = QSpinBox()
+        self.year.setRange(today.year, today.year + 20)
+        row.addWidget(self.month)
+        row.addWidget(self.day)
+        row.addWidget(self.year)
+        row.addStretch(1)
+        lay.addLayout(row)
+        trow = QHBoxLayout()
+        self.timed = QCheckBox("At a time:")
+        self.at = QTimeEdit(QTime(12, 0))
+        self.at.setEnabled(False)
+        self.timed.toggled.connect(self.at.setEnabled)
+        trow.addWidget(self.timed)
+        trow.addWidget(self.at)
+        trow.addStretch(1)
+        lay.addLayout(trow)
+        self.yearly = QCheckBox("Every year (like an anniversary)")
+        self.yearly.toggled.connect(lambda v: self.year.setEnabled(not v))
+        lay.addWidget(self.yearly)
+        self.tag = QCheckBox("Show the live countdown under Digi")
+        lay.addWidget(self.tag)
+        btns = QHBoxLayout()
+        cancel = QPushButton("Cancel")
+        ok = QPushButton("Save")
+        ok.setDefault(True)
+        cancel.clicked.connect(self.reject)
+        ok.clicked.connect(self.accept)
+        btns.addWidget(cancel)
+        btns.addWidget(ok)
+        lay.addLayout(btns)
+        if item:
+            self.name.setText(item["name"])
+            y, m, d = (int(x) for x in item["date"].split("-"))
+            self.month.setCurrentIndex(m - 1)
+            self.day.setValue(d)
+            self.year.setValue(max(today.year, y))
+            if (item.get("time") or "00:00") != "00:00":
+                self.timed.setChecked(True)
+                self.at.setTime(QTime.fromString(item["time"], "HH:mm"))
+            self.yearly.setChecked(bool(item.get("yearly")))
+            self.tag.setChecked(bool(item.get("tag")))
+        else:
+            soon = today + timedelta(days=7)
+            self.month.setCurrentIndex(soon.month - 1)
+            self.day.setValue(soon.day)
+            self.year.setValue(soon.year)
+            self.tag.setChecked(True)
+
+    def picked_date(self):
+        y = 2000 if self.yearly.isChecked() else self.year.value()   # 2000: has a Feb 29
+        m, d = self.month.currentIndex() + 1, self.day.value()
+        while d > 28:
+            try:
+                return date(y, m, d)
+            except ValueError:
+                d -= 1                                   # Feb 31 -> Feb 28 / 29
+        return date(y, m, d)
+
+    def result_item(self):
+        tm = self.at.time().toString("HH:mm") if self.timed.isChecked() else "00:00"
+        return {"name": self.name.text().strip() or "The big day", "date": self.picked_date().isoformat(),
+                "time": tm, "yearly": self.yearly.isChecked(), "tag": self.tag.isChecked()}
+
+    def accept(self):
+        c = self.result_item()
+        if not c["yearly"] and cd_when(c, int(c["date"][:4])) <= datetime.now():
+            QMessageBox.information(self, "Countdown", "That's already happened! Pick a day that's coming up.")
+            return
+        super().accept()
+
+
 class BirthdayManager(QDialog):
     """Birthdays she remembers for you (she reminds you a week before, the day before and on the day)."""
 
@@ -4855,6 +5202,16 @@ class Pet(QWidget):
         self.trivia_played = []           # trivia categories you've finished a round in
         self.trivia_perfect = False
         self.ach_queue = []               # unlocked, waiting for her to celebrate
+        self.countdowns = []              # your own: [{"name", "date", "time", "yearly", "tag"}]
+        self.cd_said = {}                 # countdown: the day she last told you how long is left
+        self.cd_done = {}                 # countdown: the moment she last celebrated
+        self.newyear_on = True            # New Year's Eve: live countdown under her, fireworks at midnight
+        self.party_sound = True           # a little party sound when a countdown hits zero
+        self.dance_until = 0              # her special-occasion party dance
+        self.cd_live = None               # (name, target timestamp, emoji, is New Year) on her tag
+        self.cd_final = None              # (target timestamp, kind): the last few seconds
+        self.cd_last_n = None
+        self.fireworks = None             # the New Year's fireworks layer
         self.mood_log = {}                # "YYYY-MM-DD": "great" / "good" / "okay" / "low" / "rough"
         self.mood_on = True               # she asks once a day
         self.mood_asked = ""              # the day she last asked
@@ -5777,6 +6134,8 @@ class Pet(QWidget):
         menu.addSeparator()
         menu.addAction("Say hi", self.poke)
         menu.addAction("Come here!", self.come_here)
+        if self.special_day():
+            menu.addAction("\U0001F389 Dance!", lambda *a: self.start_dance())
         names = {"gaming": "Video games", "dnd": "Solo D&D", "movie": "Movie", "stream": "Stream",
                  "cheer": "Cheer me on", "nap": "Napping"}
         now_mode = self.current_mode()
@@ -5836,6 +6195,7 @@ class Pet(QWidget):
         lm.addAction("\U0001F319 My day so far", lambda *a: self.show_recap(False))
         lm.addAction(f"\U0001F3C6 My achievements ({len(self.achievements)}/{len(ACHIEVEMENTS)})",
                      lambda *a: self.open_customize(1))
+        lm.addAction("\u23F3 Countdowns...", lambda *a: self.open_customize(3))
         lm.addSeparator()
         lm.addAction("Open my lists (reminders, birthdays...)", lambda *a: self.open_customize(3))
 
@@ -5962,6 +6322,8 @@ class Pet(QWidget):
                 act = tm2.addAction(name, lambda *a, k=key: self.test_nap(k))
                 act.setEnabled(("sleep_" + key) in self.frames)
         tm.addAction("Stretch", self.test_stretch)
+        tm.addAction("Party dance \U0001F389", lambda *a: self.start_dance())
+        tm.addAction("New Year's countdown + fireworks \U0001F386", self.test_newyear)
         for label, fn in [("Pull a tarot card", lambda *a: self.start_activity("tarot")),
                           ("Snack time", lambda *a: self.start_activity("snack")),
                           ("Build a sand castle", lambda *a: self.start_activity("castle")),
@@ -7265,7 +7627,7 @@ class Pet(QWidget):
         for until, state, speed in ((self.scared_until, "scared", 3), (self.shy_until, "shy", 4),
                                     (self.camera_until, "camera", 6), (self.shiver_until, "shiver", 2),
                                     (self.boop_until, "surprised", 5), (self.umbrella_until, "umbrella", 5),
-                                    (self.hot_until, "sleepy", 6)):
+                                    (self.hot_until, "sleepy", 6), (self.dance_until, "partydance", 3)):
             if now < until and state in self.frames:
                 return (state, speed)
         if a and self.floor_sit:
@@ -7301,10 +7663,14 @@ class Pet(QWidget):
         w = self.weather_kind()
         if w and self.fun["weather_react"]:
             choices += ["weather"] * 3
+        if self.special_day():
+            choices += ["dance"] * 2                    # holidays and birthdays: party dance!
         if not choices:
             return False
         pick = random.choice(choices)
-        if pick == "teleport":
+        if pick == "dance":
+            self.start_dance()
+        elif pick == "teleport":
             self.start_teleport()
         elif pick == "weather":
             self.weather_react(w)
@@ -8450,7 +8816,9 @@ class Pet(QWidget):
                            "recap_said": self.recap_said, "todo_done": self.todo_done,
                            "achievements": self.achievements, "title": self.title, "med_float": self.med_float,
                            "water_days": self.water_days[-400:], "dnd_sessions": self.dnd_sessions,
-                           "trivia_played": self.trivia_played, "trivia_perfect": self.trivia_perfect}, f)
+                           "trivia_played": self.trivia_played, "trivia_perfect": self.trivia_perfect,
+                           "countdowns": self.countdowns, "cd_said": self.cd_said, "cd_done": self.cd_done,
+                           "newyear_on": self.newyear_on, "party_sound": self.party_sound}, f)
         except Exception:
             pass
 
@@ -8488,6 +8856,15 @@ class Pet(QWidget):
             self.trivia_played = [x for x in d["trivia_played"] if x in TRIVIA_NAMES]
         if isinstance(d.get("trivia_perfect"), bool):
             self.trivia_perfect = d["trivia_perfect"]
+        if isinstance(d.get("countdowns"), list):
+            self.countdowns = [c for c in (clean_countdown(x) for x in d["countdowns"]
+                                           if isinstance(x, dict)) if c][:40]
+        for k in ("cd_said", "cd_done"):
+            if isinstance(d.get(k), dict):
+                setattr(self, k, {str(a)[:90]: str(b)[:30] for a, b in list(d[k].items())[-80:]})
+        for k in ("newyear_on", "party_sound"):
+            if isinstance(d.get(k), bool):
+                setattr(self, k, d[k])
         if isinstance(d.get("mood_log"), dict):
             self.mood_log = {str(k): v for k, v in d["mood_log"].items()
                              if v in MOOD_NAME and re.fullmatch(r"\d{4}-\d\d-\d\d", str(k))}
@@ -8664,8 +9041,10 @@ class Pet(QWidget):
         if self.acc_mode != "auto":
             return self.acc_mode
         d = date.today()
-        # party days first: New Year's, Digi's birthday, your birthday
-        if (d.month, d.day) in ((12, 31), (1, 1)) or self.is_digi_birthday(d) or self.is_my_birthday(d):
+        # party days first: New Year's (her glitter top hat), Digi's birthday, your birthday
+        if (d.month, d.day) in ((12, 31), (1, 1)):
+            return "tophat"
+        if self.is_digi_birthday(d) or self.is_my_birthday(d):
             return "party"
         if d.month == 2 and 7 <= d.day <= 14:
             return "heart"
@@ -9338,17 +9717,223 @@ class Pet(QWidget):
             self.jump = 20
             for _ in range(5):
                 self.hearts.append([random.randint(70, 150), 90, 0, "\u2665"])
+            if self.special_day() and not self.streaming:
+                QTimer.singleShot(2500, lambda: self.start_dance(9, line=False))
+
+    # ----- special days: she does her party dance on holidays and birthdays -----
+    def special_day(self, d=None):
+        d = d or date.today()
+        if d.strftime("%m-%d") in GREETINGS or d == easter(d.year):
+            return True
+        if self.is_digi_birthday(d) or self.is_my_birthday(d):
+            return True
+        return any(days_until_birthday(b["month"], b["day"], d) == 0 for b in self.birthdays)
+
+    def start_dance(self, secs=9, line=True):
+        if self.bed or self.med_end:
+            return
+        self.dance_until = time.time() + secs
+        self.happy = max(self.happy, 10)
+        if line and not self.reminder_active:
+            self.say(random.choice(DANCE_LINES), 2500)
+        for _ in range(6):
+            self.hearts.append([random.randint(60, 160), random.randint(80, 110), 0,
+                                random.choice(["\U0001F389", "\U0001F38A", "\u2728", "\u2665"])])
+
+    def dance_tick(self):
+        """While she dances: confetti, and little hops if her 3D dance isn't downloaded yet."""
+        if time.time() >= self.dance_until:
+            return
+        if self.t % 18 == 0:
+            self.hearts.append([random.randint(60, 160), random.randint(80, 110), 0,
+                                random.choice(["\U0001F389", "\U0001F38A", "\u2728"])])
+        if "partydance" not in self.frames:
+            self.happy = max(self.happy, 3)
+            if self.t % 14 == 0:
+                self.jump = 12
+
+    def play_party(self):
+        """A little party horn and pops (sounds/party.wav)."""
+        if not self.party_sound:
+            return
+        path = self.sound_file("party")
+        if not path:
+            return
+        try:
+            from PySide6.QtMultimedia import QSoundEffect
+            if getattr(self, "party_fx", None) is None:
+                self.party_fx = QSoundEffect(self)
+                self.party_fx.setSource(QUrl.fromLocalFile(path))
+                self.party_fx.setVolume(0.55)
+            self.party_fx.play()
+        except Exception as ex:
+            print("party sound:", ex, file=sys.stderr, flush=True)
 
     # ----- countdowns -----
+    def news_countdowns(self):
+        """Every countdown she tells you about: your own plus the holidays (New Year's only if it's on)."""
+        out = list(self.countdowns)
+        for h in holiday_countdowns():
+            if h["name"] == "New Year's" and not self.newyear_on:
+                continue
+            out.append(h)
+        return out
+
+    def live_countdown(self, now):
+        """(name, target timestamp, emoji, is New Year) for the tag under her, or None."""
+        if self.newyear_on and now.month == 12 and now.day == 31:
+            return (str(now.year + 1), datetime(now.year + 1, 1, 1).timestamp(), "\U0001F386", True)
+        if self.newyear_on and now.month == 1 and now.day == 1 and now.hour < 1:
+            return (str(now.year), datetime(now.year, 1, 1).timestamp(), "\U0001F386", True)
+        best = None
+        for c in self.countdowns:
+            if not c.get("tag"):
+                continue
+            t = cd_target(c, now)
+            if t < now - timedelta(hours=1):
+                continue                        # it happened over an hour ago
+            if best is None or t.timestamp() < best[1]:
+                best = (c["name"], t.timestamp(), "\u23F3", False)
+        return best
+
+    def countdown_tag(self):
+        """The text on her tag right now, or None."""
+        live = self.cd_live
+        if not live:
+            return None
+        name, ts, emoji, ny = live
+        left = ts - time.time()
+        if left <= 0:
+            return f"\U0001F389 Happy {name}!" if ny else f"\U0001F389 {name[:16]}!"
+        if ny:
+            return f"{emoji} {name} in {fmt_left(left)}"
+        return f"{emoji} {name[:16]} {fmt_left(left)}"
+
+    def check_countdowns(self):
+        now = datetime.now()
+        today = now.date()
+        self.cd_live = self.live_countdown(now)
+        # the last few seconds of the one on her tag: she counts out loud (see final_count)
+        if self.cd_live and self.cd_final is None:
+            left = self.cd_live[1] - now.timestamp()
+            if 0 < left <= 11:
+                self.cd_final = (self.cd_live[1], "newyear" if self.cd_live[3] else "mine")
+        # Happy New Year!
+        if (self.newyear_on and now.month == 1 and now.day == 1 and now.hour == 0 and now.minute < 2
+                and self.cd_done.get("newyear") != str(now.year)):
+            self.cd_done["newyear"] = str(now.year)
+            self.save_custom()
+            self.new_year_show(now.year)
+            return
+        # your own: it's time!
+        for c in self.countdowns:
+            t = cd_target(c, now)
+            past = (now - t).total_seconds()
+            key = cd_key(c)
+            if 0 <= past < 120 and self.cd_done.get(key) != t.isoformat():
+                self.cd_done[key] = t.isoformat()
+                self.save_custom()
+                self.countdown_party(c)
+                return
+        # one-time countdowns leave your list a week after they've happened
+        if self.t % 1500 == 0:
+            keep = [c for c in self.countdowns
+                    if c["yearly"] or cd_target(c, now) > now - timedelta(days=CD_KEEP_DAYS)]
+            if len(keep) != len(self.countdowns):
+                self.countdowns = keep
+                self.save_custom()
+        # once a day near the end: "5 days until ..."
+        if (self.msg or self.reminder_active or self.game or self.sleep_hours or self.streaming
+                or self.intro_step >= 0 or self.choice_bar is not None):
+            return
+        for c in self.news_countdowns():
+            t = cd_target(c, now)
+            n = (t.date() - today).days
+            key = cd_key(c)
+            if 1 <= n <= CD_HEADS_UP and self.cd_said.get(key) != today.isoformat():
+                self.cd_said[key] = today.isoformat()
+                self.save_custom()
+                self.say(f"{n} days until {c['name']}! \u2728" if n > 1
+                         else f"{c['name']} is tomorrow!! \U0001F389", 5000)
+                self.happy = 20
+                return
+
+    def final_count(self):
+        """Every tick in the last few seconds: 10! 9! 8! ... then the party."""
+        if not self.cd_final:
+            return
+        ts, kind = self.cd_final
+        left = ts - time.time()
+        if left <= 0:
+            self.cd_final = None
+            self.cd_last_n = None
+            if kind == "test":
+                self.new_year_show(datetime.now().year + 1)
+            else:
+                self.check_countdowns()
+            return
+        n = int(math.ceil(left))
+        if n <= 10 and n != self.cd_last_n and not self.game:
+            self.cd_last_n = n
+            self.say(f"{n}!" if n > 3 else f"{n}!!", 1100)
+            self.jump = 10
+            self.happy = max(self.happy, 25)
+
+    def countdown_party(self, c):
+        self.say(f"It's time!! {c['name']}! \U0001F389", 8000)
+        self.happy = 60
+        self.jump = 20
+        if not self.streaming:
+            self.start_dance(10, line=False)
+            self.play_party()
+
+    def new_year_show(self, year):
+        self.say(f"HAPPY NEW YEAR!!! \U0001F386 Welcome to {year}~ \U0001F496", 10000)
+        self.happy = 80
+        self.jump = 20
+        if self.streaming:
+            return
+        self.start_dance(14, line=False)
+        self.play_party()
+        self.start_fireworks(25)
+
+    def start_fireworks(self, secs):
+        try:
+            if self.fireworks is None:
+                self.fireworks = FireworksOverlay()
+            scr = QGuiApplication.screenAt(self.geometry().center()) or QGuiApplication.primaryScreen()
+            if scr is not None:
+                self.fireworks.place(scr.geometry())
+            self.fireworks.until = time.time() + secs
+            self.fireworks.show()
+            self.raise_()                        # Digi stays in front of the fireworks
+        except Exception as ex:
+            print("fireworks:", ex, file=sys.stderr, flush=True)
+
+    def fireworks_tick(self):
+        fw = self.fireworks
+        if fw is None:
+            return
+        if fw.busy():
+            fw.step()
+        else:
+            fw.hide()
+            fw.deleteLater()
+            self.fireworks = None
+
+    def test_newyear(self):
+        """Try it now: the last ten seconds before midnight, and the fireworks."""
+        self.say("Let's pretend it's almost midnight~ \U0001F386", 2200)
+        self.cd_final = (time.time() + 12.5, "test")
+        self.cd_last_n = None
+
     def idle_pool(self):
         lines = list(IDLE_LINES)
         today = date.today()
-        for ds, label in COUNTDOWNS:
-            try:
-                d = datetime.strptime(ds, "%Y-%m-%d").date()
-            except Exception:
-                continue
-            n = (d - today).days
+        now = datetime.now()
+        for c in holiday_countdowns() + self.countdowns:
+            n = (cd_target(c, now).date() - today).days
+            label = c["name"]
             if n == 0:
                 lines.append(f"Today is {label}!")
             elif n == 1:
@@ -10016,6 +10601,8 @@ class Pet(QWidget):
             return
         if self.pose_now() and not self.activity:
             return
+        if time.time() < self.dance_until:
+            return                              # dancing in place
         if self.med_asking or self.intro_step >= 0:      # asking you something: in the middle
             tx = self.area.center().x() - 110
             ty = self.area.center().y() - 120
@@ -10088,6 +10675,14 @@ class Pet(QWidget):
             self.happy -= 1
         if self.jump > 0:
             self.jump -= 1
+        try:
+            self.final_count()
+            self.dance_tick()
+            self.fireworks_tick()
+        except Exception:
+            if self.t % 500 == 0:
+                import traceback
+                traceback.print_exc()
 
         if self.kick_cd > 0:
             self.kick_cd -= 1
@@ -10217,6 +10812,7 @@ class Pet(QWidget):
             self.check_dnd_mode()
             self.check_mood()
             self.check_recap()
+            self.check_countdowns()
             if self.t % 125 == 7:                     # every 5 seconds
                 self.check_achievements()
             self.celebrate_achievement()
@@ -10318,6 +10914,24 @@ class Pet(QWidget):
             p.setBrush(QBrush(QColor("#ff7eb6")))
             p.drawPolygon(QPolygonF([QPointF(5, -3), QPointF(7.5, -3), QPointF(7.5, 5),
                                      QPointF(6.2, 3.5), QPointF(5, 5)]))   # ribbon bookmark
+        elif acc == "horn":
+            p.translate(147, 168 + b)
+            p.rotate(32)
+            p.setBrush(QBrush(QColor("#ff7eb6")))
+            p.drawPolygon(QPolygonF([QPointF(-2.5, -2), QPointF(2.5, -2), QPointF(9, -34),
+                                     QPointF(-9, -34)]))                   # the cone
+            p.setPen(Qt.NoPen)
+            p.setBrush(QBrush(QColor("#f2c14e")))
+            for y0, hw in ((-12, 4.2), (-22, 6.2)):
+                p.drawPolygon(QPolygonF([QPointF(-hw, y0), QPointF(hw, y0), QPointF(hw + 0.8, y0 - 3.5),
+                                         QPointF(-hw - 0.8, y0 - 3.5)]))   # gold stripes
+            p.setPen(QPen(QColor("#7ec8f0"), 1.6))
+            for k in range(5):
+                x = -8 + 4 * k
+                p.drawLine(QPointF(x, -34), QPointF(x * 1.4, -41))         # fringe
+            p.setPen(QPen(dark, 1.3))
+            p.setBrush(QBrush(QColor("#fbfbff")))
+            p.drawRoundedRect(QRectF(-2.5, -3, 5, 7), 1.5, 1.5)            # mouthpiece
         elif acc == "bottle":
             p.translate(147, 168 + b)
             p.rotate(14)
@@ -10491,6 +11105,29 @@ class Pet(QWidget):
             p.drawPolygon(cone)
             p.setBrush(QBrush(QColor("#f27fa8")))
             p.drawEllipse(QPointF(0, -32), 6, 6)
+            p.restore()
+        elif acc == "tophat":
+            # a little midnight-purple top hat with a gold band and star, tilted on the right
+            p.save()
+            p.translate(134, 40 + b)
+            p.rotate(16)
+            p.setPen(QPen(dark, 2))
+            p.setBrush(QBrush(QColor("#2b2350")))
+            p.drawRoundedRect(QRectF(-21, 8, 42, 7), 3, 3)                 # brim
+            p.drawRect(QRectF(-13, -22, 26, 31))                           # crown
+            p.setBrush(QBrush(QColor("#f2c14e")))
+            p.drawRect(QRectF(-13, 1, 26, 6))                              # gold band
+            p.setPen(Qt.NoPen)
+            p.setBrush(QBrush(QColor(242, 193, 78, 200)))
+            for gx, gy in ((-7, -15), (5, -9), (-2, -4), (8, -18), (-9, -6)):
+                p.drawEllipse(QPointF(gx, gy), 1.1, 1.1)                   # glitter
+            p.setBrush(QBrush(QColor("#ffd54f")))
+            pts = []
+            for k in range(10):
+                a = -math.pi / 2 + k * math.pi / 5
+                r = 4 if k % 2 == 0 else 1.8
+                pts.append(QPointF(r * math.cos(a), 4 + r * math.sin(a)))
+            p.drawPolygon(QPolygonF(pts))                                  # star on the band
             p.restore()
         elif acc == "heart":
             # a pink heart hair clip on the right side
@@ -10756,14 +11393,18 @@ class Pet(QWidget):
         elif self.break_end:
             left = max(0, int(self.break_end - time.time()))
             label = f"break {left // 60}:{left % 60:02d}"
+        elif not self.bed:
+            label = self.countdown_tag()          # a live countdown (New Year's Eve, or one you pinned)
         if label:
+            tw = max(110, min(206, 18 + int(len(label) * 5.8)))
+            box = QRectF(110 - tw / 2, 224, tw, 15)
             p.setPen(QPen(OUTLINE, 2))
             p.setBrush(QBrush(QColor("white")))
-            p.drawRoundedRect(QRectF(55, 224, 110, 15), 7, 7)
+            p.drawRoundedRect(box, 7, 7)
             p.setPen(QPen(DARK))
             p.setFont(QFont("Helvetica", 9))
             center = QTextOption(Qt.AlignCenter)
-            p.drawText(QRectF(55, 224, 110, 15), label, center)
+            p.drawText(box, label, center)
 
         # (her speech bubble is its own window now: BubbleWin)
 

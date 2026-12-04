@@ -27,6 +27,8 @@ Please don't reuse Sunny's art outside DigiPal without asking her first.
 
 - **Chimes** (soft bell, singing bowl, Shurong bell, wind chimes, gong, tingsha, middle and end tones): made from
   scratch for Digi (`studio/make_chimes.py`).
+- **Party sound** (party horn and confetti pops, when a countdown hits zero): made from scratch for Digi
+  (`studio/make_party_sound.py`).
 
 CC0 sounds don't require credit, but thank you to the people who recorded them!
 
