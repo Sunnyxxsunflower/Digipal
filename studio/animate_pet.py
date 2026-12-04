@@ -1844,8 +1844,8 @@ PROPS2["gamepad"] = pad
 
 # party horn for her special-occasion dance: rides on her head with the mouthpiece at her mouth,
 # pointing out to the right (up a bit, toward you), confetti popping out of the bell
-_d = Vector((0.8, -0.35, 0.45)).normalized()
-DHORN = empty("DanceHornFrame", on_visor(0.05, -0.38), HEAD)
+_d = Vector((0.92, -0.2, 0.22)).normalized()          # mostly sideways, so her eyes stay clear
+DHORN = empty("DanceHornFrame", on_visor(0.06, -0.43), HEAD)
 DHORN.rotation_euler = _d.to_track_quat("Z", "Y").to_euler()
 DHORN.scale = (1.1, 1.1, 1.1)
 PROPS2["partyhorn"] = build_horn(DHORN)
@@ -3008,7 +3008,7 @@ def render_states():
         ROOT.location.z = 0.08 * hop
         ROOT.rotation_euler = (0, math.radians(-4 * w), 0)
         tilt(HEAD, 4 * w)
-        arm_raise(-1, 100 + 50 * hop)                       # fist pump
+        aim_arm(-1, (-0.74, -0.45, 1.78 + 0.2 * hop))      # fist pump, in front of her twin tail
         kick = -1 if w >= 0 else 1                          # which leg kicks out
         LEG[kick].rotation_euler = (0, math.radians(-kick * 28 * hop), 0)
         LEG[kick].location.z = 0.68 + 0.04 * hop
