@@ -1,5 +1,5 @@
 {
-  "version": 46,
+  "version": 47,
   "frames_version": 1,
   "frames_mb": 800,
   "frames_url": "https://github.com/Sunnyxxsunflower/Digipal/releases/download/frames-1/pet_frames.zip",
@@ -62,6 +62,12 @@
       "url": "https://github.com/Sunnyxxsunflower/Digipal/releases/download/frames-6/game_night_pack.zip",
       "mb": 126,
       "what": "game night: dragon book and sword"
+    },
+    {
+      "version": 7,
+      "url": "https://github.com/Sunnyxxsunflower/Digipal/releases/download/frames-7/rewards_new_year_pack.zip",
+      "mb": 503,
+      "what": "water bottle, floating meditation, New Year's top hat + party horn, party dance"
     }
   ]
 }
