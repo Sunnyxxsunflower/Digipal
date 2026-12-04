@@ -957,6 +957,53 @@ def clean_trivia(t):
     return {"q": q, "a": a, "wrong": wrong[:3]}
 
 
+# ---- game night trackers: HP, Luck, Stress... whatever your game counts ----
+STAT_MAX_COUNT = 16
+STAT_LIMIT = 9999
+# (name, start, lowest, highest or None). "ASK" = she asks you for the number.
+STAT_PRESETS = [
+    ("D&D / Pathfinder", [("HP", "ASK", 0, "ASK"), ("Temp HP", 0, 0, None), ("Inspiration", 0, 0, 1),
+                          ("Death saves \u2713", 0, 0, 3), ("Death saves \u2717", 0, 0, 3)]),
+    ("Monster of the Week", [("Harm", 0, 0, 7), ("Luck", 7, 0, 7), ("Experience", 0, 0, 5)]),
+    ("Mothership", [("Health", "ASK", 0, "ASK"), ("Wounds", 0, 0, 2), ("Stress", 2, 2, 20)]),
+]
+STAT_HEALTH = ("hp", "health", "hit point", "vitality", "life")
+STAT_DANGER = ("harm", "stress", "wound", "panic", "doom", "damage", "exhaust", "\u2717", "fail")
+
+
+def clean_stat(t):
+    """One tracker, checked over (or None)."""
+    if not isinstance(t, dict):
+        return None
+    name = str(t.get("name", "")).strip()[:20]
+    if not name:
+        return None
+    try:
+        lo = max(-STAT_LIMIT, min(STAT_LIMIT, int(t.get("min", 0))))
+        hi = t.get("max")
+        hi = None if hi is None else max(lo, min(STAT_LIMIT, int(hi)))
+        top = STAT_LIMIT if hi is None else hi
+        start = max(lo, min(top, int(t.get("start", hi if hi is not None else lo))))
+        val = max(lo, min(top, int(t.get("val", start))))
+    except (TypeError, ValueError):
+        return None
+    return {"name": name, "val": val, "min": lo, "max": hi, "start": start}
+
+
+def stat_label(t):
+    return f"{t['name']}   {t['val']}" + (f" / {t['max']}" if t["max"] is not None else "")
+
+
+def stat_kind(t):
+    """'health' (low is bad), 'danger' (high is bad) or None."""
+    n = t["name"].lower()
+    if t["max"] is not None and any(w in n for w in STAT_HEALTH) and "temp" not in n:
+        return "health"
+    if t["max"] is not None and any(w in n for w in STAT_DANGER):
+        return "danger"
+    return None
+
+
 def clean_dnd_game(g):
     """A saved game, checked over (or None if it's not usable)."""
     if not isinstance(g, dict):
@@ -973,7 +1020,8 @@ def clean_dnd_game(g):
             "char": str(g.get("char", "")).strip()[:24],
             "days": [d for d in DAY_ORDER if d in (g.get("days") or [])],
             "start": start, "hours": hours,
-            "notes": str(g.get("notes", ""))[:20000]}
+            "notes": str(g.get("notes", ""))[:20000],
+            "stats": [t for t in (clean_stat(x) for x in (g.get("stats") or [])) if t][:STAT_MAX_COUNT]}
 
 
 def dnd_starts(game, around):
@@ -1015,7 +1063,10 @@ def dnd_notes_text(games):
         role = "GM" if g["role"] == "dm" else "Player"
         head = [g["title"], "=" * max(3, len(g["title"])),
                 f"{role}" + (f" as {g['char']}" if g["char"] else ""),
-                f"Game days: {', '.join(g['days']) or '(none)'} at {t}", ""]
+                f"Game days: {', '.join(g['days']) or '(none)'} at {t}"]
+        if g.get("stats"):
+            head.append("Trackers: " + " \u00b7 ".join(stat_label(x).replace("   ", " ") for x in g["stats"]))
+        head.append("")
         parts.append("\n".join(head) + "\n" + (g["notes"].strip() or "(no notes yet)") + "\n")
     stamp = datetime.now().strftime("%B %d, %Y").replace(" 0", " ")
     return f"Game night notes from Digi \u00b7 saved {stamp}\n\n" + "\n\n".join(parts)
@@ -3086,6 +3137,25 @@ class CustomizeDialog(QDialog):
         col.addLayout(self.small_buttons([("Remove", self.init_remove),
                                           ("Clear all", self.init_clear)]))
 
+        # trackers
+        col.addWidget(self.heading("Trackers \U0001F4CA"))
+        self.stat_game = QComboBox()
+        self.stat_game.currentIndexChanged.connect(lambda *a: self.refresh_stats())
+        col.addWidget(self.stat_game)
+        self.stat_list = self.list_box(4)
+        self.stat_list.itemDoubleClicked.connect(lambda *_: self.stat_edit())
+        col.addWidget(self.stat_list)
+        col.addLayout(self.small_buttons([("\u2212 1", lambda *a: self.stat_step(-1)),
+                                          ("+ 1", lambda *a: self.stat_step(1)),
+                                          ("Reset all", self.stat_reset)]))
+        col.addLayout(self.small_buttons([("Add", self.stat_add), ("Change", self.stat_edit),
+                                          ("Delete", self.stat_delete), ("Presets...", self.stat_preset)]))
+        tip = QLabel("Each game keeps its own (HP, Luck, Stress...). While you play, the pop-out notes "
+                     "window has big \u2212 + buttons for them.")
+        tip.setWordWrap(True)
+        tip.setStyleSheet("color: #6b5f93; font-size: 11px;")
+        col.addWidget(tip)
+
         # notes
         col.addWidget(self.heading("Session notes \U0001F4DC"))
         col.addLayout(self.small_buttons([("Pop out \u2197 (keep it open while you play)",
@@ -3154,6 +3224,123 @@ class CustomizeDialog(QDialog):
         self.notes_game.blockSignals(False)
         self.notes_game.setEnabled(bool(pet.dnd_games))
         self.notes_show()
+        # trackers: same game as the notes to start with
+        keep = self.stat_game.currentIndex()
+        self.stat_game.blockSignals(True)
+        self.stat_game.clear()
+        for g in pet.dnd_games:
+            self.stat_game.addItem(g["title"])
+        if keep < 0:
+            keep = self.notes_game.currentIndex()
+        self.stat_game.setCurrentIndex(min(max(keep, 0), len(pet.dnd_games) - 1) if pet.dnd_games else -1)
+        self.stat_game.blockSignals(False)
+        self.stat_game.setEnabled(bool(pet.dnd_games))
+        self.refresh_stats()
+
+    def stat_stats(self):
+        i = self.stat_game.currentIndex()
+        games = self.pet.dnd_games
+        return (i, games[i].setdefault("stats", [])) if 0 <= i < len(games) else (i, None)
+
+    def refresh_stats(self, row=None):
+        i, stats = self.stat_stats()
+        if row is None:
+            row = self.stat_list.currentRow()
+        self.stat_list.clear()
+        for t in stats or []:
+            self.stat_list.addItem(QListWidgetItem(stat_label(t)))
+        if not stats:
+            it = QListWidgetItem("(add a game first)" if stats is None
+                                 else "(none yet: try Presets... or Add)")
+            it.setFlags(Qt.NoItemFlags)
+            self.stat_list.addItem(it)
+        elif row is not None and 0 <= row < len(stats):
+            self.stat_list.setCurrentRow(row)
+
+    def stat_step(self, step):
+        i, stats = self.stat_stats()
+        k = self.stat_list.currentRow()
+        if stats and 0 <= k < len(stats):
+            self.pet.dnd_stat_step(i, k, step)
+        elif stats:
+            self.pet.say("Pick one first (click it in the list)~", 2200)
+
+    def stat_add(self):
+        i, stats = self.stat_stats()
+        if stats is None:
+            self.pet.say("Add a game first~", 2200)
+            return
+        if len(stats) >= STAT_MAX_COUNT:
+            self.pet.say(f"That's {STAT_MAX_COUNT} already! Delete one to add another~", 2600)
+            return
+        dlg = StatEdit(self)
+        if dlg.exec():
+            stats.append(dlg.result_item())
+            self.pet.dnd_stats_changed(i)
+            self.refresh_stats(len(stats) - 1)
+
+    def stat_edit(self):
+        i, stats = self.stat_stats()
+        k = self.stat_list.currentRow()
+        if not stats or not 0 <= k < len(stats):
+            return
+        dlg = StatEdit(self, stats[k])
+        if dlg.exec():
+            stats[k] = dlg.result_item()
+            self.pet.dnd_stats_changed(i)
+            self.refresh_stats(k)
+
+    def stat_delete(self):
+        i, stats = self.stat_stats()
+        k = self.stat_list.currentRow()
+        if not stats or not 0 <= k < len(stats):
+            return
+        if QMessageBox.question(self, "Delete tracker",
+                                f"Delete this tracker?\n\n{stat_label(stats[k])}") == QMessageBox.Yes:
+            del stats[k]
+            self.pet.dnd_stats_changed(i)
+            self.refresh_stats()
+
+    def stat_reset(self):
+        i, stats = self.stat_stats()
+        if not stats:
+            return
+        if QMessageBox.question(self, "Reset all",
+                                "Put every tracker back to its \"Reset to\" number?") == QMessageBox.Yes:
+            for t in stats:
+                t["val"] = t["start"]
+            self.pet.dnd_stats_changed(i)
+            self.pet.say("All fresh and ready to go! \u2728", 2500)
+            self.refresh_stats()
+
+    def stat_preset(self):
+        i, stats = self.stat_stats()
+        if stats is None:
+            self.pet.say("Add a game first~", 2200)
+            return
+        names = [n for n, _ in STAT_PRESETS]
+        pick, ok = QInputDialog.getItem(self, "Presets", "Add the usual trackers for...", names, 0, False)
+        if not ok:
+            return
+        rows = dict(STAT_PRESETS)[pick]
+        have = {t["name"].lower() for t in stats}
+        added = 0
+        for name, start, lo, hi in rows:
+            if name.lower() in have or len(stats) >= STAT_MAX_COUNT:
+                continue
+            if hi == "ASK":
+                n, ok = QInputDialog.getInt(self, name, f"Your character's highest {name}?", 10, 1, STAT_LIMIT)
+                if not ok:
+                    continue
+                hi = n
+            if start == "ASK":
+                start = hi
+            stats.append(clean_stat({"name": name, "val": start, "min": lo, "max": hi, "start": start}))
+            added += 1
+        self.pet.dnd_stats_changed(i)
+        self.refresh_stats()
+        if added:
+            self.pet.say(f"{pick} trackers ready! \U0001F4CA", 2500)
 
     def refresh_init(self):
         ini = self.pet.dnd_init
@@ -4166,6 +4353,9 @@ class DndNotesWindow(QWidget):
         self.pin.toggled.connect(self.set_pin)
         top.addWidget(self.pin)
         lay.addLayout(top)
+        self.stats_lay = lay
+        self.stats_box = None             # the trackers, rebuilt when the game or its trackers change
+        self.stats_key = None
         self.box = QPlainTextEdit()
         self.box.setPlaceholderText("NPC names, loot, clues, what happened last time...")
         self.box.textChanged.connect(self.changed)
@@ -4201,7 +4391,50 @@ class DndNotesWindow(QWidget):
         self.load()
         self.refresh_init()
 
+    def refresh_stats(self):
+        """Trackers for this game: big - and + buttons (rebuilt only when their names change)."""
+        i = self.game.currentIndex()
+        games = self.pet.dnd_games
+        stats = games[i].get("stats", []) if 0 <= i < len(games) else []
+        key = (i, tuple(t["name"] for t in stats))
+        if key != self.stats_key:
+            self.stats_key = key
+            if self.stats_box is not None:
+                self.stats_box.hide()
+                self.stats_box.deleteLater()
+            self.stats_box = QWidget()
+            grid = QGridLayout(self.stats_box)
+            grid.setContentsMargins(2, 2, 2, 2)
+            grid.setHorizontalSpacing(6)
+            grid.setVerticalSpacing(3)
+            self.stat_vals = []
+            size = max(11, min(18, int(self.pet.dnd_opts.get("notes_font", 15)) - 1))
+            for k, t in enumerate(stats):
+                name = QLabel(t["name"])
+                name.setStyleSheet(f"font-size: {size}px;")
+                minus = QPushButton("\u2212")
+                plus = QPushButton("+")
+                val = QLabel()
+                val.setAlignment(Qt.AlignCenter)
+                val.setMinimumWidth(64)
+                val.setStyleSheet(f"font-size: {size + 2}px; font-weight: bold; color: #4b3f7a;")
+                for b, step in ((minus, -1), (plus, 1)):
+                    b.setFixedWidth(34)
+                    b.setAutoRepeat(True)          # hold it down to count fast
+                    b.clicked.connect(lambda *a, k=k, st=step: self.pet.dnd_stat_step(
+                        self.game.currentIndex(), k, st))
+                grid.addWidget(name, k // 2, (k % 2) * 4)
+                grid.addWidget(minus, k // 2, (k % 2) * 4 + 1)
+                grid.addWidget(val, k // 2, (k % 2) * 4 + 2)
+                grid.addWidget(plus, k // 2, (k % 2) * 4 + 3)
+                self.stat_vals.append(val)
+            self.stats_lay.insertWidget(1, self.stats_box)
+            self.stats_box.setVisible(bool(stats))
+        for t, lab in zip(stats, getattr(self, "stat_vals", [])):
+            lab.setText(f"{t['val']}" + (f" / {t['max']}" if t["max"] is not None else ""))
+
     def load(self, *a):
+        self.refresh_stats()
         i = self.game.currentIndex()
         games = self.pet.dnd_games
         text = games[i]["notes"] if 0 <= i < len(games) else ""
@@ -4265,6 +4498,61 @@ class DndNotesWindow(QWidget):
         super().closeEvent(e)
 
 
+class StatEdit(QDialog):
+    """Add or change one tracker (HP, Luck, Stress...)."""
+
+    def __init__(self, parent, item=None):
+        super().__init__(parent)
+        self.setWindowTitle("Tracker")
+        self.setWindowFlags(self.windowFlags() | Qt.WindowStaysOnTopHint)
+        item = item or {"name": "", "val": 10, "min": 0, "max": 10, "start": 10}
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel("What are you tracking?"))
+        self.name = QLineEdit(item["name"])
+        self.name.setMaxLength(20)
+        self.name.setPlaceholderText("HP, Luck, Stress, Spell slots, Gold...")
+        lay.addWidget(self.name)
+        grid = QGridLayout()
+        self.val = QSpinBox()
+        self.lo = QSpinBox()
+        self.hi = QSpinBox()
+        self.start = QSpinBox()
+        for sp in (self.val, self.lo, self.hi, self.start):
+            sp.setRange(-STAT_LIMIT, STAT_LIMIT)
+        self.has_hi = QCheckBox("Highest")
+        self.has_hi.toggled.connect(self.hi.setEnabled)
+        for r, (lab, sp) in enumerate((("Right now", self.val), ("Lowest", self.lo), (None, self.hi),
+                                        ("Reset to", self.start))):
+            grid.addWidget(self.has_hi if lab is None else QLabel(lab), r, 0)
+            grid.addWidget(sp, r, 1)
+        lay.addLayout(grid)
+        tip = QLabel("\"Reset to\" is where it goes back to when you press Reset all (after a long rest, "
+                     "or at the start of a session).")
+        tip.setWordWrap(True)
+        tip.setStyleSheet("color: #6b5f93; font-size: 11px;")
+        lay.addWidget(tip)
+        self.val.setValue(item["val"])
+        self.lo.setValue(item["min"])
+        self.has_hi.setChecked(item["max"] is not None)
+        self.hi.setValue(item["max"] if item["max"] is not None else max(item["val"], 10))
+        self.hi.setEnabled(item["max"] is not None)
+        self.start.setValue(item["start"])
+        btns = QHBoxLayout()
+        cancel = QPushButton("Cancel")
+        ok = QPushButton("Save")
+        ok.setDefault(True)
+        cancel.clicked.connect(self.reject)
+        ok.clicked.connect(self.accept)
+        btns.addWidget(cancel)
+        btns.addWidget(ok)
+        lay.addLayout(btns)
+
+    def result_item(self):
+        return clean_stat({"name": self.name.text().strip() or "Tracker", "val": self.val.value(),
+                           "min": self.lo.value(), "max": self.hi.value() if self.has_hi.isChecked() else None,
+                           "start": self.start.value()})
+
+
 class DndGameEdit(QDialog):
     """Add or change one game night: its name, days, time, and whether you're the GM or a player."""
 
@@ -4275,6 +4563,7 @@ class DndGameEdit(QDialog):
         game = game or {"title": "", "role": "player", "char": "", "days": [], "start": "19:00",
                         "hours": 4, "notes": ""}
         self.notes = game.get("notes", "")
+        self.stats = game.get("stats", [])
         lay = QVBoxLayout(self)
         lay.addWidget(QLabel("Name of the game"))
         self.title = QLineEdit(game["title"])
@@ -4345,7 +4634,7 @@ class DndGameEdit(QDialog):
                                "char": self.char.text().strip(),
                                "days": [d for d, c in self.days.items() if c.isChecked()],
                                "start": self.start.time().toString("HH:mm"),
-                               "hours": self.hours.value(), "notes": self.notes})
+                               "hours": self.hours.value(), "notes": self.notes, "stats": self.stats})
 
 
 class TriviaEdit(QDialog):
@@ -6250,7 +6539,7 @@ class Pet(QWidget):
         ddm = pm.addMenu("\U0001F3B2 Game night")
         if self.dnd_init["order"]:
             ddm.addAction(f"Next turn (now: {self.dnd_turn_name()})", self.dnd_next_turn)
-        ddm.addAction("\U0001F4DC Session notes (pop out)", lambda *a: self.open_dnd_notes())
+        ddm.addAction("\U0001F4DC Session notes + trackers (pop out)", lambda *a: self.open_dnd_notes())
         ddm.addAction("My games, notes and initiative...", lambda *a: self.open_customize(4))
 
         om = menu.addMenu("\U0001F457 Outfit")
@@ -10231,6 +10520,69 @@ class Pet(QWidget):
         cw = self.custom_win
         if cw is not None and cw is not source and hasattr(cw, "notes_game") and cw.notes_game.currentIndex() == i:
             cw.notes_show()
+
+    def dnd_stats_changed(self, i):
+        """A tracker was added, changed or deleted: save soon and show it everywhere."""
+        if getattr(self, "notes_save", None) is None:
+            self.notes_save = QTimer(self)
+            self.notes_save.setSingleShot(True)
+            self.notes_save.setInterval(1200)
+            self.notes_save.timeout.connect(self.save_custom)
+        self.notes_save.start()
+        nw = getattr(self, "notes_win", None)
+        if nw is not None and nw.isVisible():
+            nw.refresh_stats()
+        cw = self.custom_win
+        if cw is not None and hasattr(cw, "stat_game") and cw.stat_game.currentIndex() == i:
+            cw.refresh_stats()
+
+    def dnd_stat_step(self, i, k, step):
+        """- or + on a tracker (from the pop-out or the Game night tab)."""
+        if not 0 <= i < len(self.dnd_games):
+            return
+        stats = self.dnd_games[i].get("stats") or []
+        if not 0 <= k < len(stats):
+            return
+        t = stats[k]
+        top = STAT_LIMIT if t["max"] is None else t["max"]
+        old = t["val"]
+        t["val"] = max(t["min"], min(top, old + step))
+        if t["val"] != old:
+            self.dnd_stats_changed(i)
+            self.stat_react(t, old)
+
+    def stat_react(self, t, old):
+        """Digi notices when things get dicey (or better)."""
+        kind = stat_kind(t)
+        if kind is None or self.reminder_active or self.game:
+            return
+        new, lo, hi = t["val"], t["min"], t["max"]
+        who = self.call_name()
+        who = f", {who}" if who else ""
+        line = None
+        if kind == "health":
+            low = lo + (hi - lo) * 0.25
+            flags = self.__dict__.setdefault("stat_low", set())
+            key = id(t)
+            if new <= low:
+                flags.add(key)                    # remember it got low, to cheer when it's full again
+            if new <= lo < old:
+                line = random.choice([f"Oh no!! Hang in there{who}! \U0001FA79", "Nooo! Somebody heal them! \U0001F630"])
+            elif new <= low < old:
+                line = random.choice([f"Careful{who}! Your {t['name']} is getting low \U0001F494",
+                                      f"Eep, {t['name']} {new}! Stay safe~"])
+            elif new >= hi > old and key in flags:
+                flags.discard(key)
+                line = random.choice(["Phew, all healed up! \u2728", f"Back to full {t['name']}! \U0001F496"])
+        elif kind == "danger":
+            if new >= hi > old:
+                line = random.choice([f"Uh oh... {t['name']} is maxed out! \U0001F630", "That's... not good. Be careful!"])
+        if line:
+            self.say(line, 3200)
+            if "\U0001F630" in line or "\U0001FA79" in line:
+                self.scared_until = time.time() + 1.5
+            else:
+                self.happy = max(self.happy, 25)
 
     def dnd_place_later(self):
         """The notes window moved or changed size: remember it once it settles."""
