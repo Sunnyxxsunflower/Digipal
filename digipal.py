@@ -3079,6 +3079,25 @@ class CustomizeDialog(QDialog):
         self.dnd_dress.toggled.connect(lambda v: self.dnd_opt("dress", v))
         col.addLayout(r)
 
+        # trackers
+        col.addWidget(self.heading("Trackers \U0001F4CA"))
+        self.stat_game = QComboBox()
+        self.stat_game.currentIndexChanged.connect(lambda *a: self.refresh_stats())
+        col.addWidget(self.stat_game)
+        self.stat_list = self.list_box(4)
+        self.stat_list.itemDoubleClicked.connect(lambda *_: self.stat_edit())
+        col.addWidget(self.stat_list)
+        col.addLayout(self.small_buttons([("\u2212 1", lambda *a: self.stat_step(-1)),
+                                          ("+ 1", lambda *a: self.stat_step(1)),
+                                          ("Reset all", self.stat_reset)]))
+        col.addLayout(self.small_buttons([("Add", self.stat_add), ("Change", self.stat_edit),
+                                          ("Delete", self.stat_delete), ("Presets...", self.stat_preset)]))
+        tip = QLabel("Each game keeps its own (HP, Luck, Stress...). While you play, the pop-out notes "
+                     "window has big \u2212 + buttons for them.")
+        tip.setWordWrap(True)
+        tip.setStyleSheet("color: #6b5f93; font-size: 11px;")
+        col.addWidget(tip)
+
         # initiative
         col.addWidget(self.heading("Initiative \u2694\ufe0f"))
         orow = self.hrow()
@@ -3136,25 +3155,6 @@ class CustomizeDialog(QDialog):
                                           ("\u25BC", lambda *a: self.init_move(1))]))
         col.addLayout(self.small_buttons([("Remove", self.init_remove),
                                           ("Clear all", self.init_clear)]))
-
-        # trackers
-        col.addWidget(self.heading("Trackers \U0001F4CA"))
-        self.stat_game = QComboBox()
-        self.stat_game.currentIndexChanged.connect(lambda *a: self.refresh_stats())
-        col.addWidget(self.stat_game)
-        self.stat_list = self.list_box(4)
-        self.stat_list.itemDoubleClicked.connect(lambda *_: self.stat_edit())
-        col.addWidget(self.stat_list)
-        col.addLayout(self.small_buttons([("\u2212 1", lambda *a: self.stat_step(-1)),
-                                          ("+ 1", lambda *a: self.stat_step(1)),
-                                          ("Reset all", self.stat_reset)]))
-        col.addLayout(self.small_buttons([("Add", self.stat_add), ("Change", self.stat_edit),
-                                          ("Delete", self.stat_delete), ("Presets...", self.stat_preset)]))
-        tip = QLabel("Each game keeps its own (HP, Luck, Stress...). While you play, the pop-out notes "
-                     "window has big \u2212 + buttons for them.")
-        tip.setWordWrap(True)
-        tip.setStyleSheet("color: #6b5f93; font-size: 11px;")
-        col.addWidget(tip)
 
         # notes
         col.addWidget(self.heading("Session notes \U0001F4DC"))
@@ -4428,8 +4428,12 @@ class DndNotesWindow(QWidget):
                 grid.addWidget(val, k // 2, (k % 2) * 4 + 2)
                 grid.addWidget(plus, k // 2, (k % 2) * 4 + 3)
                 self.stat_vals.append(val)
+            if not stats and 0 <= i < len(games):
+                add = QPushButton("\U0001F4CA Add trackers for this game (HP, Luck, Stress...)")
+                add.clicked.connect(lambda *a: self.pet.open_stat_presets(self.game.currentIndex()))
+                grid.addWidget(add, 0, 0, 1, 4)
             self.stats_lay.insertWidget(1, self.stats_box)
-            self.stats_box.setVisible(bool(stats))
+            self.stats_box.setVisible(0 <= i < len(games))
         for t, lab in zip(stats, getattr(self, "stat_vals", [])):
             lab.setText(f"{t['val']}" + (f" / {t['max']}" if t["max"] is not None else ""))
 
@@ -10520,6 +10524,16 @@ class Pet(QWidget):
         cw = self.custom_win
         if cw is not None and cw is not source and hasattr(cw, "notes_game") and cw.notes_game.currentIndex() == i:
             cw.notes_show()
+
+    def open_stat_presets(self, i):
+        """From the pop-out: open the Game night tab on this game's trackers, with the presets."""
+        self.open_customize(4)
+        cw = self.custom_win
+        if cw is None or not hasattr(cw, "stat_game"):
+            return
+        if 0 <= i < cw.stat_game.count():
+            cw.stat_game.setCurrentIndex(i)
+        QTimer.singleShot(250, cw.stat_preset)
 
     def dnd_stats_changed(self, i):
         """A tracker was added, changed or deleted: save soon and show it everywhere."""
