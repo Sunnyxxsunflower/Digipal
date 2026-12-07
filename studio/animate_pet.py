@@ -1345,7 +1345,7 @@ OUTFITS["star"].append(hat_part(star_mesh("StarClip", 0.2, 0.085, 0.06), yolk, S
 # ---- hand items (the D&D update): a dragon book for DMs and a little sword for players --------
 # These ride on her arm frames, so they follow her hand in every pose. Poses where her hands are
 # busy (typing, hugging, the camera...) aren't rendered with them: the app shows her without.
-HAND_ITEMS = ("book", "sword", "bottle", "horn")
+HAND_ITEMS = ("book", "sword", "bottle", "horn", "wand")
 HAND_BUSY = ("typing", "camera", "gaming", "cuddle_", "meditate", "stretch", "shy", "shiver", "partydance",
              "scared", "umbrella", "peek", "sleep_")
 HAND_AT = Vector((0.32, 0, -0.44))      # her mitten, relative to the shoulder pivot (ARM_REST)
@@ -1606,6 +1606,42 @@ def build_horn(frame):
 HORN = local_empty("HornFrame", ARM[1], (HAND_AT.x, -0.02, HAND_AT.z), (math.radians(38), math.radians(30), 0))
 HORN.scale = (1.3, 1.3, 1.3)
 OUTFITS["horn"] = build_horn(HORN)
+
+
+# ---- reward: a magic wand (Mind Reader: guess which hand right 5 times in a row) --------------
+# a slim lavender wand with a gold ring at the grip, a gold star on top with a pink ribbon bow
+# under it, and three tiny sparkles. Held up and out in her right hand, tipped toward you so it
+# stays in front of her twin tails (like the horn).
+wand_stick = outfit_mat("of_wandstick", "#b9a6e8", 0.3)
+wand_grip = outfit_mat("of_wandgrip", "#8f7fd1", 0.45)
+wand_ribbon = outfit_mat("of_wandribbon", "#ff9ecf", 0.5)
+WAND = local_empty("WandFrame", ARM[1], (HAND_AT.x, -0.02, HAND_AT.z), (math.radians(36), math.radians(26), 0))
+WAND.scale = (1.3, 1.3, 1.3)
+OUTFITS["wand"] = []
+bpy.ops.mesh.primitive_cylinder_add(vertices=24, radius=0.026, depth=0.12)
+OUTFITS["wand"].append(hat_part(made(), wand_grip, WAND, (0, 0, 0.0)))               # the grip
+bpy.ops.mesh.primitive_cone_add(vertices=24, radius1=0.019, radius2=0.012, depth=0.34)
+OUTFITS["wand"].append(hat_part(made(), wand_stick, WAND, (0, 0, 0.06 + 0.17)))      # the stick
+for z in (-0.062, 0.062):
+    bpy.ops.mesh.primitive_torus_add(major_radius=0.026, minor_radius=0.008, major_segments=24, minor_segments=8)
+    OUTFITS["wand"].append(hat_part(made(), gold_trim, WAND, (0, 0, z)))           # gold rings
+update()
+_wf = WAND.matrix_world.to_3x3().normalized().inverted() @ Vector((0, -1, 0))        # toward you
+_wf.normalize()
+_face = _wf.to_track_quat("Z", "Y").to_euler()
+OUTFITS["wand"].append(hat_part(star_mesh("WandStar", 0.09, 0.042, 0.032), gold_trim, WAND,
+                                (0, 0, 0.47), _face))                                 # the star
+for k, (x, z, r) in enumerate(((-0.11, 0.53, 0.028), (0.1, 0.57, 0.022), (0.02, 0.62, 0.018))):
+    OUTFITS["wand"].append(hat_part(star_mesh("WandSpark%d" % k, r, r * 0.42, 0.01), yolk, WAND,
+                                    (x, 0, z), _face))                                # sparkles
+for side in (-1, 1):
+    o = item_ball(0.03)
+    OUTFITS["wand"].append(hat_part(o, wand_ribbon, WAND, (side * 0.042, 0, 0.37), (0, math.radians(side * 25), 0)))
+    o.scale = (1.5, 0.55, 0.9)                                                        # bow loops
+    o = item_box((0.018, 0.005, 0.085), 0.002)
+    OUTFITS["wand"].append(hat_part(o, wand_ribbon, WAND, (side * 0.022, 0, 0.315),
+                                    (0, math.radians(-side * 22), 0)))                # ribbon tails
+OUTFITS["wand"].append(hat_part(item_ball(0.017), wand_ribbon, WAND, (0, 0, 0.37)))   # the knot
 
 
 
